@@ -18,6 +18,12 @@ var deleteId = null;
 var confirmKind = 'doc'; // 'doc' | 'ann'
 var viewId = null;     // id of document open in the in-app viewer
 var toastTimer = null;
+var staffEmails = {};          // memberId -> email, from the last successful get
+var staffEmailPromptOpen = false;
+var LEGIS_DOMAIN = '@legis.wisconsin.gov';
+var membershipSource = 'board'; // 'workspace' when Trello provides it, else 'board'
+var purgeKeepMembers = [];
+
 
 function $(id) { return document.getElementById(id); }
 function text(el, s) { el.textContent = s == null ? '' : String(s); return el; }
@@ -434,7 +440,272 @@ function renderSettings() {
   if (me && !stored) adminBtn('Make me the document admin', 'primary', [me.id, me.name], 'You are now the admin');
   else if (me && Docs.nameMatchesAdmin(me) && (!stored || stored[0] !== me.id)) adminBtn('Take over as admin', 'primary', [me.id, me.name], 'You are now the admin');
   else if (me && stored && stored[0] === me.id) adminBtn('Step down as admin', 'ghost', null, 'Admin cleared');
+
+  renderStaffEmailSettings();
+  renderDemoRemovalCard();
 }
+
+/* ---------- staff announcement emails + member purge ---------- */
+function staffEmailOf(id) {
+  return (id && staffEmails && staffEmails[id]) ? String(staffEmails[id]) : '';
+}
+function splitEmail(email) {
+  var e = String(email || '').trim();
+  var d = LEGIS_DOMAIN;
+  if (e.length > d.length && e.slice(-d.length).toLowerCase() === d) {
+    return { kind: 'legis', local: e.slice(0, e.length - d.length), email: e };
+  }
+  if (e) return { kind: 'other', email: e };
+  return { kind: 'empty' };
+}
+function validateLocalPart(local) {
+  var s = String(local == null ? '' : local).trim();
+  if (!s) return { error: 'Enter the part before @legis.wisconsin.gov.' };
+  if (/\s/.test(s) || s.indexOf('@') !== -1) return { error: 'Enter only the part before the @, with no spaces.' };
+  if (!/^[A-Za-z0-9._%+-]+$/.test(s)) return { error: 'That does not look like a valid email name.' };
+  return { email: s + LEGIS_DOMAIN };
+}
+function validateFullEmail(email) {
+  var s = String(email == null ? '' : email).trim();
+  if (!s || /\s/.test(s) || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s)) {
+    return { error: 'Enter a valid email address.' };
+  }
+  return { email: s };
+}
+function applyStaffEmailResult(res) {
+  if (res && res.ok && res.emails && typeof res.emails === 'object') staffEmails = res.emails;
+}
+function staffEmailApiThen(fn) {
+  if (window.__staffEmailApi) return Promise.resolve().then(function () { return fn(window.__staffEmailApi); });
+  if (typeof OfficeCloud === 'undefined' || !OfficeCloud.getConfig) return Promise.resolve(null);
+  return OfficeCloud.getConfig(t).then(function (cfg) {
+    if (!cfg || !OfficeCloud.isOn(cfg) || !cfg.u || !cfg.s) return null;
+    var url = cfg.u;
+    var key = cfg.s;
+    var api = {
+      get: function (opts) {
+        return Docs.postOfficeRequest(url, { mode: 'hubstaffemails', key: key, actorId: opts.actorId, admin: !!opts.admin });
+      },
+      save: function (opts) {
+        return Docs.postOfficeRequest(url, {
+          mode: 'hubstaffemailsave', key: key, actorId: opts.actorId, admin: !!opts.admin,
+          memberId: opts.memberId, email: opts.email || ''
+        });
+      },
+      prune: function (opts) {
+        return Docs.postOfficeRequest(url, {
+          mode: 'hubmemberpurge', key: key, actorId: opts.actorId, admin: true,
+          memberIds: opts.memberIds || [], members: opts.members || []
+        });
+      }
+    };
+    return fn(api);
+  }).catch(function () { return null; });
+}
+function loadStaffEmails() {
+  if (!me) return Promise.resolve();
+  return staffEmailApiThen(function (api) {
+    if (!api) return null;
+    return api.get({ actorId: me.id, admin: isAdmin() });
+  }).then(function (res) {
+    if (res && res.ok) applyStaffEmailResult(res);
+  }).catch(function () {});
+}
+function saveStaffEmail(memberId, email, isAdminSave) {
+  return staffEmailApiThen(function (api) {
+    if (!api) return { ok: false, code: 'NO_SCRIPT' };
+    return api.save({ actorId: me && me.id, admin: !!isAdminSave, memberId: memberId, email: email || '' });
+  }).then(function (res) {
+    if (res && res.ok) {
+      if (!email) delete staffEmails[memberId];
+      else staffEmails[memberId] = email;
+    }
+    return res || { ok: false };
+  });
+}
+function emailSplitRow(localValue) {
+  var split = el('div', 'email-split');
+  var input = document.createElement('input');
+  input.type = 'text';
+  input.autocomplete = 'off';
+  input.autocapitalize = 'off';
+  input.spellcheck = false;
+  input.value = localValue || '';
+  input.setAttribute('aria-label', 'The part before @legis.wisconsin.gov');
+  var domain = el('span', 'email-domain', LEGIS_DOMAIN);
+  domain.setAttribute('aria-hidden', 'true');
+  split.appendChild(input);
+  split.appendChild(domain);
+  split._input = input;
+  return split;
+}
+function staffEmailRow(m) {
+  var row = el('div', 'staff-email-row');
+  row.appendChild(el('div', 'staff-email-name', m.name || 'Member'));
+  var parsed = splitEmail(staffEmailOf(m.id));
+  var err = el('div', 'error');
+  var actions = el('div', 'row-actions');
+  var otherInput = null;
+  var split = null;
+  if (parsed.kind === 'other') {
+    var field = el('div', 'field');
+    var lab = document.createElement('label');
+    lab.textContent = 'Email (not a legis.wisconsin.gov address)';
+    otherInput = document.createElement('input');
+    otherInput.type = 'text';
+    otherInput.autocomplete = 'off';
+    otherInput.spellcheck = false;
+    otherInput.value = parsed.email;
+    field.appendChild(lab);
+    field.appendChild(otherInput);
+    row.appendChild(field);
+  } else {
+    split = emailSplitRow(parsed.kind === 'legis' ? parsed.local : '');
+    row.appendChild(split);
+  }
+  row.appendChild(err);
+  function onSave(btn) {
+    if (isBusy(btn)) return;
+    var v;
+    if (otherInput) v = validateFullEmail(otherInput.value);
+    else v = validateLocalPart(split._input.value);
+    if (v.error) { text(err, v.error); return; }
+    text(err, '');
+    withDots(btn, saveStaffEmail(m.id, v.email, true).then(function (res) {
+      if (!res || !res.ok) { text(err, 'Could not save that email. Try again.'); throw new Error('save'); }
+      toast('Email saved');
+      renderStaffEmailSettings();
+    })).catch(function () {});
+  }
+  function onDelete(btn) {
+    if (isBusy(btn)) return;
+    text(err, '');
+    withDots(btn, saveStaffEmail(m.id, '', true).then(function (res) {
+      if (!res || !res.ok) { text(err, 'Could not delete that email. Try again.'); throw new Error('del'); }
+      toast('Email removed');
+      renderStaffEmailSettings();
+    })).catch(function () {});
+  }
+  actions.appendChild(textAct('Save', '', function (ev) { onSave(ev.currentTarget); }));
+  if (parsed.kind !== 'empty') {
+    actions.appendChild(textAct('Delete', 'del', function (ev) { onDelete(ev.currentTarget); }));
+  }
+  row.appendChild(actions);
+  return row;
+}
+function renderStaffEmailSettings() {
+  var card = $('staff-emails-card');
+  if (!card) return;
+  var show = isAdmin();
+  card.hidden = !show;
+  if (!show) return;
+  var list = $('staff-emails-list');
+  if (!list) return;
+  list.textContent = '';
+  (members || []).forEach(function (m) { list.appendChild(staffEmailRow(m)); });
+}
+function renderDemoRemovalCard() {
+  var card = $('demo-removal-card');
+  if (!card) return;
+  var info = window.__demoRemoval;
+  if (!info || !isAdmin()) { card.hidden = true; return; }
+  card.hidden = false;
+  var gone = $('demo-removal-gone');
+  var kept = $('demo-removal-kept');
+  if (gone) text(gone, info.gone || '');
+  if (kept) text(kept, info.kept || '');
+}
+function runMemberPurge(keepMembers) {
+  var list = keepMembers || members || [];
+  var ids = list.map(function (m) { return m && m.id; }).filter(Boolean);
+  if (state && state.google) {
+    return staffEmailApiThen(function (api) {
+      if (!api || !api.prune) return null;
+      return api.prune({ actorId: me && me.id, memberIds: ids, members: list });
+    }).then(function (res) {
+      if (res && res.ok) applyStaffEmailResult(res);
+      return store.load().then(function (s) { state = s; });
+    }).catch(function () {});
+  }
+  var local = Docs.purgeMemberPersonalData(state.records || [], state.admin, ids, list);
+  var after = Promise.resolve();
+  if (local.changed) {
+    after = Docs.mutate(t, function (recs, fresh) {
+      return Docs.purgeMemberPersonalData(recs, fresh.admin, ids, list).records;
+    }, function () { return local.admin; }).then(function (s) { state = s; });
+  }
+  return after.then(function () {
+    return staffEmailApiThen(function (api) {
+      if (!api || !api.prune) return null;
+      return api.prune({ actorId: me && me.id, memberIds: ids, members: list });
+    });
+  }).then(function (res) {
+    if (res && res.ok) applyStaffEmailResult(res);
+  }).catch(function () {});
+}
+function setStaffEmailPromptOpen(open) {
+  staffEmailPromptOpen = !!open;
+  var overlay = $('staff-email-overlay');
+  var app = $('app');
+  if (overlay) overlay.hidden = !open;
+  if (app) {
+    if (open) {
+      app.classList.add('is-email-locked');
+      app.setAttribute('inert', '');
+      app.setAttribute('aria-hidden', 'true');
+    } else {
+      app.classList.remove('is-email-locked');
+      app.removeAttribute('inert');
+      app.removeAttribute('aria-hidden');
+    }
+  }
+  if (open) {
+    var input = $('staff-email-local');
+    var err = $('staff-email-error');
+    if (err) text(err, '');
+    if (input) { input.value = ''; setTimeout(function () { try { input.focus(); } catch (e) {} }, 0); }
+  }
+}
+function maybePromptStaffEmail() {
+  if (!me || staffEmailOf(me.id)) return;
+  staffEmailApiThen(function (api) { return api; }).then(function (api) {
+    if (!api) return;
+    if (staffEmailOf(me.id) || staffEmailPromptOpen) return;
+    setStaffEmailPromptOpen(true);
+  }).catch(function () {});
+}
+(function bindStaffEmailPrompt() {
+  var form = $('staff-email-form');
+  var overlay = $('staff-email-overlay');
+  if (!form || !overlay) return;
+  overlay.addEventListener('click', function (ev) { ev.stopPropagation(); });
+  form.addEventListener('click', function (ev) { ev.stopPropagation(); });
+  document.addEventListener('keydown', function (ev) {
+    if (!staffEmailPromptOpen) return;
+    if (ev.key === 'Escape' || ev.key === 'Esc') {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+  }, true);
+  form.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var input = $('staff-email-local');
+    var err = $('staff-email-error');
+    var v = validateLocalPart(input && input.value);
+    if (v.error) { if (err) text(err, v.error); if (input) input.focus(); return; }
+    if (err) text(err, '');
+    var btn = $('staff-email-save');
+    if (isBusy(btn)) return;
+    withDots(btn, saveStaffEmail(me.id, v.email, isAdmin()).then(function (res) {
+      if (!res || !res.ok) { if (err) text(err, 'Could not save your email. Try again.'); throw new Error('save'); }
+      setStaffEmailPromptOpen(false);
+      toast('Email saved');
+      if (isAdmin()) renderStaffEmailSettings();
+      popShown = false;
+      renderBulletins();
+    })).catch(function () {});
+  });
+})();
 
 /* ---------- storage plumbing ---------- */
 function guardWrite() {
@@ -665,6 +936,7 @@ $('c-ok').addEventListener('click', function () {
 $('search').addEventListener('input', function () { query = $('search').value; renderList(); });
 document.addEventListener('keydown', function (e) {
   if (e.key !== 'Escape') return;
+  if (staffEmailPromptOpen) return;
   if (!$('confirm-overlay').hidden) $('confirm-overlay').hidden = true;
   else if (!$('bull-form-overlay').hidden) closeBullForm();
   else if (!$('bulletin-overlay').hidden) $('bp-later').click();
@@ -689,7 +961,9 @@ function renderBulletins() {
   if (wrap) wrap.textContent = '';
   if ($('btn-bulletin')) $('btn-bulletin').hidden = !isAdmin();
   var list = me ? Docs.unackedBulletins(state.records, me.id) : [];
-  if (!skipPop && !popShown && list.length) { popShown = true; openBulletinPop(list); }
+  if (!skipPop && !popShown && list.length && !staffEmailPromptOpen && staffEmailOf(me && me.id)) {
+    popShown = true; openBulletinPop(list);
+  }
 }
 
 function bannerEl(b) {
@@ -1082,9 +1356,13 @@ $('cloud-form').addEventListener('submit', function (e) {
 t.render(function () {
   canWrite = typeof t.memberCanWriteToModel === 'function' ? t.memberCanWriteToModel('board') : true;
   renderChips();
-  return Promise.all([store.load(), Docs.whoAmI(t), Docs.boardMembers(t)]).then(function (res) {
+  return Promise.all([store.load(), Docs.whoAmI(t), Docs.boardMembers(t), Docs.workspaceOrBoardMembers(t)]).then(function (res) {
     state = res[0]; me = res[1]; members = res[2] || [];
+    var roster = res[3] || { source: 'board', members: members };
+    membershipSource = roster.source || 'board';
+    purgeKeepMembers = (roster.members && roster.members.length) ? roster.members : members;
     text($('ver'), Docs.ASSET_VERSION);
+    window.__membershipSource = membershipSource;
     var first = Promise.resolve();
     // The first time Calvin (name contains "Callahan") opens the app, remember him as the admin.
     if (me && !state.admin && Docs.nameMatchesAdmin(me) && canWrite && state.missing === 0) {
@@ -1111,10 +1389,17 @@ t.render(function () {
       }).catch(function () {});
     }
   }).then(function () {
+    return loadStaffEmails().then(function () {
+      if (isAdmin() && canWrite) {
+        return runMemberPurge(purgeKeepMembers && purgeKeepMembers.length ? purgeKeepMembers : members);
+      }
+    });
+  }).then(function () {
     if (me) Docs.rememberOpen(t, state.records, me.id);
     renderAll();
     showSection(Docs.requestedSection());
     hideLoader();
+    maybePromptStaffEmail();
   }).catch(function (err) {
     hideLoader();
     showBanner(err && err.cloud ? Docs.saveErrorMessage(err) : 'Could not load documents. Close and reopen this window.');

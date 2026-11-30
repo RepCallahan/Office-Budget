@@ -34,7 +34,7 @@
   var LIMIT = 4096;          // Trello's per-scope cap
   var CAP = 3900;            // what we allow ourselves (leaves headroom for Trello's wrapper)
   var WARN_RATIO = 0.8;
-  var ASSET_VERSION = '20261129e';
+  var ASSET_VERSION = '20261129f';
   var MAX = { title: 80, url: 300, desc: 140, name: 60, message: 400 };
   var MAX_FULL_ANNOUNCEMENTS = 12; // newest + all still-active keep a full message body
   var TRIMMED_MESSAGE = 80;        // older ended announcements are shortened to this
@@ -182,20 +182,30 @@
     return out;
   }
   function parseSigners(raw) {
+    if (raw === 'none') return [];
     if (raw == null || raw === '' || raw === 'everyone') return 'everyone';
     if (Array.isArray(raw)) {
       var ids = [];
-      raw.forEach(function (v) { var s = String(v || '').trim(); if (s && ids.indexOf(s) < 0) ids.push(s); });
-      return ids.length ? ids : 'everyone';
+      raw.forEach(function (v) {
+        var s = String(v || '').trim();
+        if (s && s !== 'everyone' && s !== 'none' && ids.indexOf(s) < 0) ids.push(s);
+      });
+      return ids;
     }
     var list = String(raw).split(',');
     var out = [];
-    list.forEach(function (v) { var s = v.trim(); if (s && s !== 'everyone' && out.indexOf(s) < 0) out.push(s); });
+    list.forEach(function (v) {
+      var s = v.trim();
+      if (s && s !== 'everyone' && s !== 'none' && out.indexOf(s) < 0) out.push(s);
+    });
     return out.length ? out : 'everyone';
   }
   function encodeSigners(signers) {
+    if (signers === 'none' || (Array.isArray(signers) && signers.length === 0)) return 'none';
     var parsed = parseSigners(signers);
-    return parsed === 'everyone' ? '' : parsed.join(',');
+    if (parsed === 'everyone') return '';
+    if (Array.isArray(parsed) && parsed.length === 0) return 'none';
+    return parsed.join(',');
   }
   function requiredSigners(d, members) {
     if (!d || !d.sign) return [];
@@ -402,6 +412,100 @@
         var list = Array.isArray(b) ? b : ((b && b.members) || []);
         return list.map(function (m) { return memberInfo(m); }).filter(function (m) { return m && m.id; });
       }).catch(function () { return []; });
+  }
+  function membersFromOrgPayload(org) {
+    var list = [];
+    if (!org) return list;
+    if (Array.isArray(org)) list = org;
+    else if (Array.isArray(org.members)) list = org.members;
+    else if (Array.isArray(org.memberships)) {
+      list = org.memberships.map(function (row) { return (row && (row.member || row)) || row; });
+    }
+    return list.map(function (m) { return memberInfo(m); }).filter(function (m) { return m && m.id; });
+  }
+  // Prefer workspace (organization) membership when Trello will give it to the Power-Up.
+  // If that call is missing or fails, fall back to members of the board this Hub is on.
+  function workspaceOrBoardMembers(t) {
+    function fromBoard(reason) {
+      return boardMembers(t).then(function (list) {
+        return { source: 'board', reason: reason || '', members: list || [] };
+      });
+    }
+    if (!t || typeof t.organization !== 'function') {
+      return fromBoard('no-organization-api');
+    }
+    return Promise.resolve()
+      .then(function () { return t.organization('members'); })
+      .then(function (org) {
+        var list = membersFromOrgPayload(org);
+        if (list.length) return { source: 'workspace', reason: '', members: list };
+        return fromBoard('organization-members-empty');
+      })
+      .catch(function () { return fromBoard('organization-members-unavailable'); });
+  }
+  function keepAdminPair(admin, keep, members) {
+    if (!admin || !admin[0]) return null;
+    if (keep && keep[String(admin[0])]) return [String(admin[0]), String(admin[1] || '')];
+    if (nameMatchesAdmin({ name: admin[1] || '', username: '' })) return [String(admin[0]), String(admin[1] || '')];
+    var hasCallahan = false;
+    (members || []).forEach(function (m) {
+      if (m && m.id && keep[m.id] && nameMatchesAdmin(m)) hasCallahan = true;
+    });
+    if (hasCallahan) return null;
+    return [String(admin[0]), String(admin[1] || '')];
+  }
+  // Drop a removed member's personal Hub data. Keep documents and announcements they authored.
+  // If their id is the last one on a specific-people list, keep sign=1 and set the 11th field
+  // to "none" so it does not become "everyone" and signing is not turned off.
+  function purgeMemberPersonalData(records, admin, keepIds, members) {
+    var keep = {};
+    (Array.isArray(keepIds) ? keepIds : []).forEach(function (id) {
+      id = String(id || '');
+      if (id) keep[id] = true;
+    });
+    var stats = { signatures: 0, acks: 0, signers: 0, signersHeld: 0, admin: 0, adminKept: 0 };
+    var next = [];
+    (Array.isArray(records) ? records : []).forEach(function (r) {
+      if (!r || !r.length) return;
+      var typ = r[0];
+      if (typ === 's') {
+        if (r[2] && !keep[String(r[2])]) { stats.signatures++; return; }
+        next.push(r);
+        return;
+      }
+      if (typ === 'k') {
+        if (r[2] && !keep[String(r[2])]) { stats.acks++; return; }
+        next.push(r);
+        return;
+      }
+      if (typ === 'd') {
+        var rec = r.slice();
+        var signers = rec.length > 10 ? parseSigners(rec[10]) : 'everyone';
+        if (signers !== 'everyone' && Array.isArray(signers)) {
+          var held = [];
+          var dropped = 0;
+          signers.forEach(function (id) {
+            if (keep[id]) held.push(id);
+            else dropped++;
+          });
+          if (dropped) {
+            rec[6] = 1;
+            rec[10] = encodeSigners(held);
+            if (!held.length) stats.signersHeld++;
+            stats.signers++;
+          }
+        }
+        next.push(rec);
+        return;
+      }
+      next.push(r);
+    });
+    var before = Array.isArray(admin) && admin[0] ? [String(admin[0]), String(admin[1] || '')] : null;
+    var after = keepAdminPair(before, keep, members);
+    if (before && !after) stats.admin++;
+    else if (before && after && !keep[before[0]]) stats.adminKept++;
+    var changed = stats.signatures + stats.acks + stats.signers + stats.admin > 0;
+    return { records: next, admin: after, changed: changed, stats: stats };
   }
 
   function loadTrello(t) {
@@ -1092,6 +1196,25 @@
     } catch (e2) {}
     return false;
   }
+  function postOfficeRequest(url, payload, opts) {
+    opts = opts || {};
+    url = String(url || '');
+    if (!url || !payload) return Promise.resolve({ ok: false, code: 'BAD_REQUEST' });
+    var body = JSON.stringify(payload);
+    var fetchFn = opts.fetch || (typeof fetch === 'function' ? fetch : null);
+    if (!fetchFn) return Promise.resolve({ ok: false, code: 'NO_FETCH' });
+    return fetchFn(url, {
+      method: 'POST',
+      mode: 'cors',
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: body
+    }).then(function (res) { return res.text(); }).then(function (text) {
+      try { return JSON.parse(text); } catch (e) { return { ok: false, code: 'BAD_RESPONSE' }; }
+    }).catch(function () { return { ok: false, code: 'NETWORK' }; });
+  }
 
   root.Docs = {
     KEY: KEY, LIMIT: LIMIT, CAP: CAP, ASSET_VERSION: ASSET_VERSION, MAX: MAX, CATEGORIES: CATEGORIES,
@@ -1108,7 +1231,8 @@
     nameMatchesAdmin: nameMatchesAdmin, isAdmin: isAdmin,
     plan: plan, capacity: capacity, load: load, save: save, mutate: mutate,
     loadTrello: loadTrello, saveTrello: saveTrello,
-    whoAmI: whoAmI, boardMembers: boardMembers,
+    whoAmI: whoAmI, boardMembers: boardMembers, workspaceOrBoardMembers: workspaceOrBoardMembers,
+    purgeMemberPersonalData: purgeMemberPersonalData, keepAdminPair: keepAdminPair,
     needCardMessage: needCardMessage, missingMessage: missingMessage,
     saveErrorMessage: saveErrorMessage, storageLineText: storageLineText,
     createStore: createStore, loadForAlerts: loadForAlerts,
@@ -1123,6 +1247,7 @@
     shouldNotifyOffice: shouldNotifyOffice, officeNotifyBody: officeNotifyBody,
     officeScheduleBody: officeScheduleBody, officeScheduleCancelBody: officeScheduleCancelBody,
     postOfficeNotification: postOfficeNotification,
+    postOfficeRequest: postOfficeRequest,
     initialsOf: initialsOf, avatarUrlOf: avatarUrlOf, memberInfo: memberInfo,
     parseChicagoDateTime: parseChicagoDateTime, formatChicagoStamp: formatChicagoStamp,
     chicagoYmdHm: chicagoYmdHm, scheduledIsDue: scheduledIsDue, promoteDueScheduled: promoteDueScheduled,

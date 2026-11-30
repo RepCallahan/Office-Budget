@@ -376,3 +376,41 @@ textarea:focus { border-color: var(--navy); box-shadow: 0 0 0 3px var(--navy-sof
 #f-signers-wrap { display: flex; flex-direction: column; gap: 6px; }
 #f-signers-wrap[hidden] { display: none !important; }
 #f-signers-list[hidden] { display: none !important; }
+
+/* v11: required first-open staff email, locked @legis.wisconsin.gov */
+.overlay.is-required { z-index: 80; }
+#app.is-email-locked { pointer-events: none; user-select: none; }
+.email-split {
+  display: flex; align-items: stretch; width: 100%;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--panel); overflow: hidden;
+}
+.email-split:focus-within { border-color: var(--navy); box-shadow: 0 0 0 3px var(--navy-soft); }
+.email-split input[type=text] {
+  flex: 1 1 auto; border: 0; border-radius: 0; min-width: 0;
+  box-shadow: none;
+}
+.email-split input[type=text]:focus { border: 0; box-shadow: none; }
+.email-domain {
+  flex: 0 0 auto;
+  display: flex; align-items: center;
+  padding: 0 10px;
+  background: var(--bg);
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 13px;
+  border-left: 1px solid var(--line);
+  user-select: none;
+  white-space: nowrap;
+}
+.staff-email-list { display: flex; flex-direction: column; gap: 14px; margin: 14px 0 0; }
+.staff-email-row { display: flex; flex-direction: column; gap: 6px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.staff-email-row:last-child { border-bottom: 0; padding-bottom: 0; }
+.staff-email-name { font-weight: 650; color: var(--navy); }
+.staff-email-row .row-actions { margin-top: 4px; }
+
+.demo-removal-card[hidden] { display: none !important; }
+.demo-removal-card .demo-kept { margin: 10px 0 0; padding: 10px 12px; background: var(--bg); border-radius: var(--radius-sm); }
+.demo-removal-card .demo-label { font-weight: 700; color: var(--navy); }
+.demo-removal-card .demo-kept-list { margin: 8px 0 0; padding-left: 20px; }
+.demo-removal-card .demo-kept-list li { margin: 4px 0; }
