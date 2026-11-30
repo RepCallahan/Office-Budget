@@ -2,7 +2,11 @@
  * Shared helpers for the Office Hub Trello Power-Up.
  *
  * Everything is one flat list of short records:
- *   document:  ["d", id, title, url, description, "YYYY-MM-DD", sign(0|1), category, version, "YYYY-MM-DD updated"]
+ *   document:  ["d", id, title, url, description, "YYYY-MM-DD", sign(0|1), category, version, "YYYY-MM-DD updated",
+ *               optional signers ("" or omitted = everyone; otherwise comma-separated Trello member ids)]
+ *     The 11th field is ignored by older Hub builds (they slice the record to 10 fields), so a
+ *     specific-people document still opens there as "Staff must sign" for everyone. v10 treats a
+ *     missing or blank 11th field as everyone, so existing v9 records keep working.
  *   signature: ["s", docId, memberId, memberName, typedName, "YYYY-MM-DDTHH:MMZ", version]
  *   bulletin / announcement:
  *     ["b", id, title, message, url, "YYYY-MM-DD", active(0 ended | 1 live | 2 scheduled),
@@ -11,7 +15,7 @@
  *     The stable id + created stamp are what a later office notification can key off.
  *   ack:        ["k", bulletinId, memberId, memberName, "YYYY-MM-DDTHH:MMZ"]
  * A signature counts only for the document version it was made on. The admin can mark a document
- * "updated", which bumps its version so everyone signs again; older signatures are kept as history
+ * "updated", which bumps its version so the people who must sign will be asked to sign again; older signatures are kept as history
  * (visible to the admin only). Staff cannot remove or redo a signature for the current version.
  *
  * Storage (Trello pluginData is capped at 4096 characters per scope):
@@ -30,7 +34,7 @@
   var LIMIT = 4096;          // Trello's per-scope cap
   var CAP = 3900;            // what we allow ourselves (leaves headroom for Trello's wrapper)
   var WARN_RATIO = 0.8;
-  var ASSET_VERSION = '20261129d';
+  var ASSET_VERSION = '20261129e';
   var MAX = { title: 80, url: 300, desc: 140, name: 60, message: 400 };
   var MAX_FULL_ANNOUNCEMENTS = 12; // newest + all still-active keep a full message body
   var TRIMMED_MESSAGE = 80;        // older ended announcements are shortened to this
@@ -148,6 +152,8 @@
       var d = r.slice(0, 10).map(function (v, i) { return i === 6 ? (Number(v) ? 1 : 0) : str(v); });
       while (d.length < 10) d.push('');
       if (!d[8]) d[8] = '1';
+      /* Optional 11th field: required signers. Older builds slice to 10 and ignore it. */
+      if (r.length > 10 && str(r[10])) d.push(str(r[10]));
       return d;
     }
     if (r[0] === 's' && r.length >= 6) {
@@ -175,8 +181,42 @@
     (Array.isArray(list) ? list : []).forEach(function (r) { var c = cleanRecord(r); if (c) out.push(c); });
     return out;
   }
+  function parseSigners(raw) {
+    if (raw == null || raw === '' || raw === 'everyone') return 'everyone';
+    if (Array.isArray(raw)) {
+      var ids = [];
+      raw.forEach(function (v) { var s = String(v || '').trim(); if (s && ids.indexOf(s) < 0) ids.push(s); });
+      return ids.length ? ids : 'everyone';
+    }
+    var list = String(raw).split(',');
+    var out = [];
+    list.forEach(function (v) { var s = v.trim(); if (s && s !== 'everyone' && out.indexOf(s) < 0) out.push(s); });
+    return out.length ? out : 'everyone';
+  }
+  function encodeSigners(signers) {
+    var parsed = parseSigners(signers);
+    return parsed === 'everyone' ? '' : parsed.join(',');
+  }
+  function requiredSigners(d, members) {
+    if (!d || !d.sign) return [];
+    var live = members || [];
+    if (!d.signers || d.signers === 'everyone') return live.slice();
+    var want = {};
+    (Array.isArray(d.signers) ? d.signers : []).forEach(function (id) { want[id] = true; });
+    return live.filter(function (m) { return m && want[m.id]; });
+  }
+  function mustSign(d, memberId) {
+    if (!d || !d.sign || !memberId) return false;
+    if (!d.signers || d.signers === 'everyone') return true;
+    return d.signers.indexOf(memberId) >= 0;
+  }
   function docRecord(o) {
-    return ['d', o.id || newId(), o.title, o.url, o.desc || '', o.date || today(), o.sign ? 1 : 0, o.cat || '', String(o.version || 1), o.updated || ''];
+    var rec = ['d', o.id || newId(), o.title, o.url, o.desc || '', o.date || today(), o.sign ? 1 : 0, o.cat || '', String(o.version || 1), o.updated || ''];
+    if (o.sign) {
+      var enc = encodeSigners(o.signers);
+      if (enc) rec.push(enc);
+    }
+    return rec;
   }
   function sigRecord(docId, member, typed, version) {
     return ['s', docId, member.id, member.name, typed, nowStamp(), String(version || 1)];
@@ -185,7 +225,7 @@
     var out = [];
     records.forEach(function (r, i) {
       if (r[0] !== 'd') return;
-      out.push({ id: r[1], title: r[2], url: r[3], desc: r[4], date: r[5], sign: r[6] === 1, cat: r[7] || '', version: Number(r[8]) || 1, updated: r[9] || '', order: i });
+      out.push({ id: r[1], title: r[2], url: r[3], desc: r[4], date: r[5], sign: r[6] === 1, cat: r[7] || '', version: Number(r[8]) || 1, updated: r[9] || '', signers: parseSigners(r[10]), order: i });
     });
     out.sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : b.order - a.order; });
     return out;
@@ -613,7 +653,7 @@
   function pendingDocs(records, memberId) {
     if (!memberId) return [];
     return docsOf(records).filter(function (d) {
-      return d.sign && !findSig(records, d.id, memberId, d.version);
+      return mustSign(d, memberId) && !findSig(records, d.id, memberId, d.version);
     });
   }
   /**
@@ -629,10 +669,10 @@
     (seenIds || []).forEach(function (id) { seen[String(id)] = true; });
     var newest = firstVisit ? [] : list.filter(function (d) { return !seen[d.id]; });
     var pending = memberId ? list.filter(function (d) {
-      return d.sign && !findSig(records, d.id, memberId, d.version);
+      return mustSign(d, memberId) && !findSig(records, d.id, memberId, d.version);
     }) : [];
     var newNeedSign = newest.filter(function (d) {
-      return d.sign && memberId && !findSig(records, d.id, memberId, d.version);
+      return mustSign(d, memberId) && !findSig(records, d.id, memberId, d.version);
     });
     var message = null;
     if (newNeedSign.length) {
@@ -1058,6 +1098,7 @@
     iconUrl: iconUrl, storageCardTitle: storageCardTitle, isStorageCardName: isStorageCardName,
     parseStorageIndex: parseStorageIndex, newId: newId, today: today,
     docRecord: docRecord, sigRecord: sigRecord, docsOf: docsOf, sigsOf: sigsOf, findSig: findSig, hasSigs: hasSigs,
+    parseSigners: parseSigners, encodeSigners: encodeSigners, requiredSigners: requiredSigners, mustSign: mustSign,
     bulletinRecord: bulletinRecord, ackRecord: ackRecord, bulletinsOf: bulletinsOf, acksOf: acksOf,
     findAck: findAck, unackedBulletins: unackedBulletins,
     removeAnnouncement: removeAnnouncement, requestedSection: requestedSection,

@@ -201,6 +201,7 @@ function fillViewerSign(d) {
     slot.appendChild(el('span', 'signed-note', '✓ You signed on ' + fmtStampTime(mine.at)));
     return;
   }
+  if (!Docs.mustSign(d, me.id)) return;
   slot.appendChild(el('span', 'need', 'Signature needed'));
   var sb = el('button', 'ghost sign-btn', 'Sign');
   sb.type = 'button';
@@ -258,7 +259,9 @@ function sigLine(s, showTyped) {
 }
 
 function signerAvatars(d) {
-  var current = Docs.sigsOf(state.records, d.id, d.version);
+  var current = Docs.sigsOf(state.records, d.id, d.version).filter(function (s) {
+    return Docs.mustSign(d, s.memberId);
+  });
   if (!current.length) return null;
   var row = el('div', 'sig-avatars');
   current.forEach(function (s) {
@@ -311,7 +314,7 @@ function entry(d) {
     var mine = me ? Docs.findSig(state.records, d.id, me.id, d.version) : null;
     if (!me) {
       btns.appendChild(el('span', 'need', 'Cannot tell who you are in Trello, so signing is off.'));
-    } else if (!mine) {
+    } else if (!mine && Docs.mustSign(d, me.id)) {
       btns.appendChild(el('span', 'need', 'Signature needed'));
       var sb = el('button', 'ghost big sign-btn', 'Sign');
       sb.type = 'button';
@@ -467,11 +470,46 @@ function openForm(id) {
   var locked = !!(d && Docs.hasSigs(state.records, d.id) && !isAdmin());
   $('f-sign').disabled = locked;
   $('f-sign-note').hidden = !locked;
+  fillSignerFields(d, locked);
   $('f-bump').checked = false;
   $('f-bump-wrap').hidden = !(d && d.sign && isAdmin());
   text($('form-error'), '');
   $('form-overlay').hidden = false;
   $('f-title').focus();
+}
+function fillSignerFields(d, locked) {
+  var list = $('f-signers-list');
+  if (list) {
+    list.textContent = '';
+    members.forEach(function (m) {
+      var lab = el('label', 'check');
+      var cb = el('input');
+      cb.type = 'checkbox';
+      cb.id = 'f-sm-' + m.id;
+      cb.checked = !!(d && d.signers && d.signers !== 'everyone' && d.signers.indexOf(m.id) >= 0);
+      cb.disabled = !!locked;
+      lab.appendChild(cb);
+      lab.appendChild(el('span', null, m.name || m.fullName || m.id));
+      list.appendChild(lab);
+    });
+  }
+  var some = !!(d && d.sign && d.signers && d.signers !== 'everyone');
+  if ($('f-sign-who-all')) { $('f-sign-who-all').checked = !some; $('f-sign-who-all').disabled = !!locked; }
+  if ($('f-sign-who-some')) { $('f-sign-who-some').checked = some; $('f-sign-who-some').disabled = !!locked; }
+  bindSignerFields();
+}
+function readSigners() {
+  if (!$('f-sign') || !$('f-sign').checked) return 'everyone';
+  if ($('f-sign-who-some') && $('f-sign-who-some').checked) {
+    return members.filter(function (m) { return $('f-sm-' + m.id) && $('f-sm-' + m.id).checked; }).map(function (m) { return m.id; });
+  }
+  return 'everyone';
+}
+function bindSignerFields() {
+  var on = $('f-sign') && $('f-sign').checked;
+  if ($('f-signers-wrap')) $('f-signers-wrap').hidden = !on;
+  var some = on && $('f-sign-who-some') && $('f-sign-who-some').checked;
+  if ($('f-signers-list')) $('f-signers-list').hidden = !some;
 }
 function closeForm() { $('form-overlay').hidden = true; editId = null; }
 
@@ -484,6 +522,10 @@ function closeForm() { $('form-overlay').hidden = true; editId = null; }
 
 $('btn-add').addEventListener('click', function () { if (guardWrite()) openForm(null); });
 $('f-cancel').addEventListener('click', closeForm);
+if ($('f-sign')) $('f-sign').addEventListener('change', bindSignerFields);
+['f-sign-who-all', 'f-sign-who-some'].forEach(function (id) {
+  if ($(id)) $(id).addEventListener('change', bindSignerFields);
+});
 
 $('doc-form').addEventListener('submit', function (e) {
   e.preventDefault();
@@ -500,6 +542,14 @@ $('doc-form').addEventListener('submit', function (e) {
   var bump = !$('f-bump-wrap').hidden && $('f-bump').checked && isAdmin();
   var id = editId;
   var admin = isAdmin();
+  var signers = 'everyone';
+  if (sign) {
+    signers = readSigners();
+    if (signers !== 'everyone' && !signers.length) {
+      text($('form-error'), 'Pick at least one person, or choose everyone on the board.');
+      return;
+    }
+  }
   withDots(btn, Docs.mutate(t, function (recs) {
     if (id) {
       var at = -1;
@@ -509,14 +559,14 @@ $('doc-form').addEventListener('submit', function (e) {
       var keepSign = (!admin && Docs.hasSigs(recs, id)) ? true : sign;
       var version = Number(old[8]) || 1, updated = old[9] || '';
       if (bump) { version += 1; updated = Docs.today(); }
-      recs[at] = Docs.docRecord({ id: id, title: title, url: u.url, desc: desc, date: old[5], sign: keepSign, cat: cat, version: version, updated: updated });
+      recs[at] = Docs.docRecord({ id: id, title: title, url: u.url, desc: desc, date: old[5], sign: keepSign, cat: cat, version: version, updated: updated, signers: keepSign ? signers : 'everyone' });
     } else {
-      recs.push(Docs.docRecord({ title: title, url: u.url, desc: desc, sign: sign, cat: cat }));
+      recs.push(Docs.docRecord({ title: title, url: u.url, desc: desc, sign: sign, cat: cat, signers: sign ? signers : 'everyone' }));
     }
     return recs;
   }).then(function (s) {
     closeForm(); refresh(s);
-    toast(bump ? 'Saved. Everyone must sign again.' : 'Saved');
+    toast(bump ? 'Saved. The people who must sign will be asked to sign again.' : 'Saved');
   })).catch(function (err) { text($('form-error'), Docs.saveErrorMessage(err)); });
 });
 
@@ -525,6 +575,7 @@ function openSign(id) {
   var d = null;
   Docs.docsOf(state.records).forEach(function (x) { if (x.id === id) d = x; });
   if (!d || !me) return;
+  if (!Docs.mustSign(d, me.id)) return;
   signId = id;
   text($('sign-title'), 'Sign: ' + d.title);
   $('s-name').value = '';
@@ -552,6 +603,7 @@ $('sign-form').addEventListener('submit', function (e) {
     if (!cur) { problem = 'This document was removed.'; return null; }
     if (cur.version !== seenVersion) { problem = 'This document was just updated. Close this window, reopen it, and read the new version first.'; return null; }
     if (Docs.findSig(recs, id, me.id, cur.version)) { problem = 'You have already signed this document.'; return null; }
+    if (!Docs.mustSign(cur, me.id)) { problem = 'You are not required to sign this document.'; return null; }
     recs.push(Docs.sigRecord(id, me, typed, cur.version));
     return recs;
   }).then(function (s) {
@@ -938,7 +990,7 @@ function announcementEl(b) {
   var top = el('div', 'ann-top');
   var kick = el('div', 'ann-kicker-row');
   kick.appendChild(avatarEl({ id: b.authorId, name: b.authorName }, 'poster-avatar'));
-  kick.appendChild(el('p', 'bb-kicker', scheduled ? 'Scheduled' : (live ? 'Office Announcement' : 'Ended')));
+  kick.appendChild(el('p', 'ann-heading', scheduled ? 'Scheduled' : (live ? 'Office Announcement' : 'Ended')));
   top.appendChild(kick);
   if (isAdmin()) {
     var adminActs = el('div', 'ann-admin-acts');

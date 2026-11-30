@@ -356,3 +356,23 @@ textarea:focus { border-color: var(--navy); box-shadow: 0 0 0 3px var(--navy-sof
 .sig-person:hover .sig-tip,
 .sig-person:focus .sig-tip,
 .sig-person:focus-visible .sig-tip { opacity: 1; visibility: visible; }
+
+/* v10: "Office Announcement" next to the poster avatar is a heading, not a tiny kicker */
+.ann-heading {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--navy);
+  letter-spacing: 0;
+  text-transform: none;
+  line-height: 1.2;
+}
+.ann-kicker-row { align-items: center; }
+.radio-row { display: flex; gap: 18px; flex-wrap: wrap; margin: 4px 0 8px; }
+.radio-row label { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; color: var(--text); font-weight: 500; }
+.radio-row input { accent-color: var(--navy); width: 16px; height: 16px; }
+.signer-box { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; background: var(--bg); }
+.signer-box .check { font-size: 13px; }
+#f-signers-wrap { display: flex; flex-direction: column; gap: 6px; }
+#f-signers-wrap[hidden] { display: none !important; }
+#f-signers-list[hidden] { display: none !important; }

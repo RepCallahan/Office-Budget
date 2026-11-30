@@ -2,7 +2,7 @@
 
 A free, private Trello Power-Up. It adds an **Office Hub** button to the board header. It opens a full-screen window where staff find office announcements first, then documents and memos (kept on Google Drive). Click **Open** to read a Google Drive file inside the app (with a Back button, a small Open in new tab link, and the Sign button if a signature is needed). Links that are not Google Drive files still open in a new tab.
 
-Version: `20261129d`
+Version: `20261129e`
 
 ## Google storage
 
@@ -23,9 +23,9 @@ With Google storage, announcement history is kept in full (up to about 300,000 c
 
 ## Setup (about 5 minutes)
 
-1. **Upload to GitHub.** Unzip. You get one folder named `documents`. Open the **RepCallahan/Office-Budget** repository > **Add file > Upload files**, drag the whole `documents` folder in, and click **Commit changes**. (Your other apps are not touched.) Wait 1–2 minutes, then check that https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261129d opens.
+1. **Upload to GitHub.** Unzip. You get one folder named `documents`. Open the **RepCallahan/Office-Budget** repository > **Add file > Upload files**, drag the whole `documents` folder in, and click **Commit changes**. (Your other apps are not touched.) Wait 1–2 minutes, then check that https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261129e opens.
 2. **Create the Power-Up.** Go to https://trello.com/power-ups/admin and click **New**. Name it **Office Hub**, pick your workspace, and for **Iframe connector URL** paste:
-   `https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261129d`
+   `https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261129e`
 3. **Turn on the capability.** Open the **Capabilities** tab, turn on **board-buttons** only, and save.
 4. **Add it to the board.** Open the office board > **Power-Ups > Custom** > **Add** Office Hub. Click **Office Hub** in the board header.
 5. **Calvin opens it first.** Because his Trello name contains "Callahan", he is automatically set as the document admin on first open. (If it does not, go to Settings > **Make me the document admin**.)
@@ -40,10 +40,11 @@ With Google storage, announcement history is kept in full (up to about 300,000 c
 
 - **Add / edit / delete:** anyone on the board can. Paste any https link. Deleting asks you to confirm.
 - **Open:** Google Drive, Docs, Sheets, and Slides links open inside the app. Other links open in a new tab. The Sign button stays on the viewer so staff can sign after they read the file.
-- **Staff must sign:** check this box and staff see a **Sign** button. They read "I have received, read, and understand this document.", type their full name, and sign. Each person sees only their own status ("You signed on ...").
-- **Signatures are locked.** Staff cannot undo or redo a signature. Only the admin can delete a document that has signatures.
-- **Only the admin sees who signed** this version: a row of profile pictures with a checkmark, directly under the “Added …” line. Hover a picture to see that person’s name and the date and time they signed. People who have not signed are not listed. Staff still see only their own status (“You signed on …” or “Signature needed”).
-- **Document updated (about once a year):** the admin edits the document and checks **Mark as updated: everyone must sign again**. The version number goes up, and everyone is asked to sign again. Older signatures stay stored; they are no longer listed on the card.
+- **Staff must sign:** check this box and choose **Everyone on the board** (the default) or **Specific people**. Specific people shows a checkbox list of current Trello board members; you must pick at least one. Only the people who must sign see a **Sign** button or “Signature needed.” They read "I have received, read, and understand this document.", type their full name, and sign. Each person sees only their own status ("You signed on ..."). People not on the required list are not asked to sign and are not counted as missing.
+- **How required signers are stored:** the document record is still `["d", id, title, url, description, date, sign(0|1), category, version, updated]`. When a document is limited to specific people, an 11th field is added: a comma-separated list of Trello member ids. If that field is missing or blank, everyone on the board must sign (including every existing v9 document with sign=1). Older Hub builds slice the record to 10 fields and ignore the 11th, so those documents still open as “Staff must sign” for everyone and do not break.
+- **Signatures are locked.** Staff cannot undo or redo a signature. Only the admin can delete a document that has signatures. Staff who have already signed cannot turn “Staff must sign” off; only the document admin can.
+- **Only the admin sees who signed** this version: a row of profile pictures with a checkmark, directly under the “Added …” line, for required people who have signed. Hover a picture to see that person’s name and the date and time they signed. People who have not signed are not listed. Staff still see only their own status ("You signed on …" or “Signature needed”).
+- **Document updated (about once a year):** the admin edits the document and checks **Mark as updated: the people who must sign will be asked to sign again**. The version number goes up, and those required people are asked to sign again. Older signatures stay stored; they are no longer listed on the card.
 
 ## Alerts and bulletins
 
@@ -88,4 +89,4 @@ Staff do not see each other's signatures in the app. That is hidden from view, n
 
 ## Updating later
 
-Replace the changed files in the `documents/` folder of the repository, change the version tag (`20261129d`) in `index.html`, `documents.html`, `bulletin-popup.html`, `js/docs.js`, and in the Power-Up's Iframe connector URL, and commit. Paste Office-Budget-Email-v6-NotifyOffice-Schedule.txt into the existing Apps Script project and deploy it as a new version of the same deployment. Then run **setupHubAnnouncementTrigger** once.
+Replace the changed files in the `documents/` folder of the repository, change the version tag (`20261129e`) in `index.html`, `documents.html`, `bulletin-popup.html`, `js/docs.js`, and in the Power-Up's Iframe connector URL, and commit. Paste Office-Budget-Email-v6-NotifyOffice-Schedule.txt into the existing Apps Script project and deploy it as a new version of the same deployment. Then run **setupHubAnnouncementTrigger** once.

@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Office Hub</title>
-    <link rel="stylesheet" href="./css/app.css?v=20261129d">
+    <link rel="stylesheet" href="./css/app.css?v=20261129e">
     <style>
       /* Loading screen: inline so it paints before any script or stylesheet loads. */
       #app-loader { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg, #f4f6f9); transition: opacity .35s ease; font-family: ui-sans-serif, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; }
@@ -21,13 +21,13 @@
   </head>
   <body>
     <div id="app-loader" role="status" aria-live="polite">
-      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261129d" width="88" height="88" alt=""></div>
+      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261129e" width="88" height="88" alt=""></div>
       <p class="loader-text">Loading Office Hub…</p>
     </div>
     <div id="app">
       <aside class="sidebar" aria-label="Sections">
         <div class="sidebar-brand">
-          <img class="sidebar-logo" src="./img/wi-seal.png?v=20261129d" width="192" height="200" alt="Wisconsin state seal">
+          <img class="sidebar-logo" src="./img/wi-seal.png?v=20261129e" width="192" height="200" alt="Wisconsin state seal">
           <span class="sidebar-title">Rep. Callahan<span class="sidebar-break"></span> Office Hub</span>
         </div>
         <nav class="sidebar-nav">
@@ -131,7 +131,15 @@
         <div class="field"><label for="f-cat">Category <span class="opt">(optional)</span></label><select id="f-cat"></select></div>
         <label class="check"><input type="checkbox" id="f-sign"> <span>Staff must sign</span></label>
         <p class="muted small-note" id="f-sign-note" hidden>Staff have already signed this document, so only the document admin can turn this off.</p>
-        <label class="check" id="f-bump-wrap" hidden><input type="checkbox" id="f-bump"> <span>Mark as updated: everyone must sign again <span class="opt">(past signatures are kept as history)</span></span></label>
+        <div id="f-signers-wrap" hidden>
+          <div class="radio-row">
+            <label><input type="radio" name="f-sign-who" id="f-sign-who-all" value="everyone" checked> Everyone on the board</label>
+            <label><input type="radio" name="f-sign-who" id="f-sign-who-some" value="some"> Specific people</label>
+          </div>
+          <div id="f-signers-list" class="signer-box" hidden></div>
+          <p class="muted small-note">This list is the people on the Trello board. New members appear automatically on “everyone” documents, and people who leave the board drop off the required list.</p>
+        </div>
+        <label class="check" id="f-bump-wrap" hidden><input type="checkbox" id="f-bump"> <span>Mark as updated: the people who must sign will be asked to sign again <span class="opt">(past signatures are kept as history)</span></span></label>
         <div id="form-error" class="error" role="alert"></div>
         <div class="dialog-actions">
           <button type="button" class="ghost" id="f-cancel">Cancel</button>
@@ -205,8 +213,8 @@
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-    <script src="./js/cloud.js?v=20261129d"></script>
-    <script src="./js/docs.js?v=20261129d"></script>
-    <script src="./js/app.js?v=20261129d"></script>
+    <script src="./js/cloud.js?v=20261129e"></script>
+    <script src="./js/docs.js?v=20261129e"></script>
+    <script src="./js/app.js?v=20261129e"></script>
   </body>
 </html>
