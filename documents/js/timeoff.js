@@ -276,7 +276,8 @@ function afterLoad() {
 }
 
 /* ---------- lookups + math ---------- */
-function emp(id) { return (st.staff.filter(function (e) { return e.id === id; })[0] || { id: id, name: 'Former member' }); }
+var SAMPLE_EMP = '__sample_staff', SAMPLE_POL = '__sample_pol';
+function emp(id) { if (id === SAMPLE_EMP) return { id: id, name: 'Sample Staff' }; return (st.staff.filter(function (e) { return e.id === id; })[0] || { id: id, name: 'Former member' }); }
 function initialsOf(name) {
   var p = String(name || '').trim().split(/\s+/).filter(Boolean);
   if (!p.length) return '?';
@@ -367,7 +368,7 @@ function bindCalTips(scope) {
   });
   hide();
 }
-function pol(id) { return st.policies.filter(function (p) { return p.id === id; })[0]; }
+function pol(id) { if (id === SAMPLE_POL) return { id: id, name: 'Vacation', limit: null }; return st.policies.filter(function (p) { return p.id === id; })[0]; }
 function me() { return emp(st.me); }
 function isOwner(m) { return !!(m && window.Docs && Docs.isAdmin && Docs.isAdmin(m, window.state && window.state.admin)); }
 function isAdminMember(m) { return !!(m && m.id && (isOwner(m) || (st.admins || []).indexOf(m.id) >= 0)); }
@@ -800,7 +801,7 @@ function rCalendar() {
   h += '<div class="mcal-scroll"><table class="mcal" style="--dim:' + dim + '"><colgroup><col class="mcal-namecol">' + days.map(function () { return '<col>'; }).join('') + '</colgroup><thead><tr><th class="name">Team Members</th>';
   days.forEach(function (s0) {
     var d = pd(s0), hol = holAt(s0), cls = (isWE(s0) ? 'we ' : '') + (s0 === T ? 'today ' : '') + (hol && hol.closed ? 'hol-closed' : '');
-    var dot = hol ? '<span class="hol-dot ' + (isPtoa(hol) ? 'ptoa' : hol.closed ? 'closed' : 'open') + '"></span>' : '<span class="hol-dot none"></span>';
+    var dot = hol && !isWE(s0) ? '<span class="hol-dot ' + (isPtoa(hol) ? 'ptoa' : hol.closed ? 'closed' : 'open') + '"></span>' : '<span class="hol-dot none"></span>'; // v14: every weekday in a range, none on weekends
     h += '<th class="' + cls + '"' + (hol ? ' data-tip="' + esc(holTipText(hol)) + '"' : '') + '><span class="dow">' + DOW[d.getDay()].toUpperCase() + '</span><span class="dnum">' + d.getDate() + '</span>' + dot + '</th>';
   });
   h += '</tr></thead><tbody>';
@@ -810,8 +811,8 @@ function rCalendar() {
       var hol = holAt(s0), off = empId ? !worksOn(empId, s0) : isWE(s0);
       var cls = (isWE(s0) ? (off ? 'we ' : 'we-work ') : (off ? 'off ' : '')) + (s0 === T ? 'today ' : '') + (hol && hol.closed ? 'hol-closed' : hol ? 'hol-open' : '');
       if (!hol && empId && off && !isWE(s0)) { c += '<div class="mcal-day ' + cls + '" data-tip="Not scheduled\n' + esc(emp(empId).name) + ' works ' + esc(schedDaysLabel(empId)) + '"></div>'; return; }
-      var firstDay = hol && (idx === 0 || holAt(days[idx - 1]) !== hol);
-      c += '<div class="mcal-day ' + cls + '"' + (hol ? ' data-tip="' + esc(holTipText(hol)) + '"' : '') + '>' + (withIcons && firstDay ? '<span class="hol-ico">' + CAL_ICO + '</span>' : '') + '</div>';
+      var icoDay = hol && !isWE(s0); // v14: icon on every weekday of a holiday/closure/PTOA range, none on weekends
+      c += '<div class="mcal-day ' + cls + '"' + (hol ? ' data-tip="' + esc(holTipText(hol)) + '"' : '') + '>' + (withIcons && icoDay ? '<span class="hol-ico">' + CAL_ICO + '</span>' : '') + '</div>';
     });
     return c + '</div>';
   }
@@ -1225,23 +1226,39 @@ function loadEmailLog(force) {
   if (!force && emLog.res && Date.now() - emLog.at < 15000) return paintEmailLog(emLog.res);
   timeoffPost('timeofflog', {}).then(function (res) { emLog = { at: Date.now(), res: res }; paintEmailLog(res); });
 }
+/* Preview only: a made-up request used when no real request fits the event (e.g. a new install with no
+   time off yet). Built fresh for every preview and never added to st, never saved, never emailed. */
+function emFakeRequest(status, n) {
+  n = n || 0;
+  var vac = st.policies.filter(function (p) { return polKey(p) === 'vac'; })[0];
+  var a = nextBizDay(addDays(todayStr(), 7 + n * 7)), b = nextBizDay(addDays(a, 1));
+  var now = Date.now(), approver = (st.me && isAdmin()) ? st.me : ((approvers()[0] || {}).id || st.me || '');
+  var notes = { approved: 'Enjoy your time off. Please hand off anything urgent before you go.', rejected: 'We need coverage in the office that week. Let’s find other dates.', cancelled: 'Cancelled by employee' };
+  return { id: '__sample_' + status + '_' + n, emp: SAMPLE_EMP, pol: vac ? vac.id : SAMPLE_POL, start: a, end: b, mode: 'full', from: '', to: '', hrs: 0,
+    reason: 'Family trip (sample)', status: status, submitted: new Date(now - 3600000 * (2 + n)).toISOString(),
+    by: status === 'pending' ? null : approver, at: status === 'pending' ? null : new Date(now - 600000).toISOString(),
+    note: notes[status] || '', auto: false, sample: true };
+}
 function emSampleRequest() {
   var want = { submitted: 'pending', approved: 'approved', rejected: 'rejected', cancelled: 'cancelled', reminder: 'pending', upcoming: 'approved', digest: 'approved' }[emEvt];
   var list = st.requests.filter(function (r) { return r.status === want; }).sort(function (a, b) { return a.submitted < b.submitted ? 1 : -1; });
-  var r = list[0] || st.requests[0];
+  var r = list[0];
   if (emEvt === 'rejected' && r && !r.note) r = list.filter(function (x) { return x.note; })[0] || r;
-  return r;
+  return r || emFakeRequest(want, 0);
 }
 function renderEmailPreview() {
   var box = $('em-preview'); if (!box) return;
   var c = emCfg(), ev = c.events[emEvt];
   if ((emEvt === 'reminder' || emEvt === 'digest') && emAud === 'req') { box.innerHTML = '<p class="muted">This email goes to approvers only.</p>'; return; }
-  var r = emSampleRequest(); if (!r) { box.innerHTML = '<p class="muted">No sample request.</p>'; return; }
+  var r = emSampleRequest();
   var list = emEvt === 'reminder' ? st.requests.filter(function (x) { return x.status === 'pending'; }).slice(0, 3) : emEvt === 'digest' ? st.requests.filter(function (x) { return x.status === 'approved' && x.end >= todayStr(); }).sort(function (a, b) { return a.start < b.start ? -1 : 1; }).slice(0, 3) : null;
+  if (list && !list.length) list = [emFakeRequest(emEvt === 'reminder' ? 'pending' : 'approved', 0), emFakeRequest(emEvt === 'reminder' ? 'pending' : 'approved', 1)];
+  if (list) r = list[0];
+  var fake = !!r.sample;
   var ctx = emCtx(emEvt, r, list);
   var to = emAud === 'req' ? emp(r.emp).name : approvers().map(function (a) { return a.name; }).join(', ');
   box.innerHTML = '<div class="em-env"><div><b>From:</b> ' + EM_FROM + '</div><div><b>To:</b> ' + esc(to) + '</div><div><b>Subject:</b> ' + esc(fillTpl(ev.subj[emAud], ctx)) + '</div>' + (ev.on && ev[emAud] ? '' : '<div class="em-off">This email is turned off for this group, so it would not be sent.</div>') + '</div>' + withBanner(emailHtml(emAud, emEvt, r, list)) +
-    '<p class="muted small-note" style="margin:6px 0 0">Sample: ' + esc(emp(r.emp).name) + '’s ' + esc(pol(r.pol).name) + ' request.</p>';
+    '<p class="muted small-note" style="margin:6px 0 0">' + (fake ? 'Sample preview only: made-up request (Sample Staff, Vacation). Not saved and never sent. Real emails use the real request.' : 'Sample: ' + esc(emp(r.emp).name) + '’s ' + esc(pol(r.pol).name) + ' request.') + '</p>';
 }
 function polDialog(id) {
   var p = id ? pol(id) : { name: '', limit: null, approvals: 1, custom: true, accrual: 'year', carry: null, notice: 0, maxRun: null, neg: true };
