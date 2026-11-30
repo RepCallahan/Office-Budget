@@ -1,0 +1,1476 @@
+/* Office Hub v12 — Time Off, Overview availability, and assigned to-dos.
+   Data is office-wide and lives in the Hub's Google storage (the same Apps Script and board key as the Hub,
+   app name 'timeoff'). Emails are sent by the Apps Script (v10) after each save; the browser never sends mail
+   and never chooses email addresses. Staff only ever get email about their own requests. */
+(function () {
+'use strict';
+var TO_APP = 'timeoff';
+var $ = function (id) { return document.getElementById(id); };
+
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function p2(n) { return (n < 10 ? '0' : '') + n; }
+var MON = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+var MS = MON.map(function (m) { return m.slice(0, 3); });
+var DOW = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+function pd(s) { var a = s.split('-'); return new Date(+a[0], +a[1] - 1, +a[2]); }
+function fd(d) { return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); }
+function addDays(s, n) { var d = pd(s); d.setDate(d.getDate() + n); return fd(d); }
+function isWE(s) { var w = pd(s).getDay(); return w === 0 || w === 6; }
+function todayStr() { return fd(new Date()); }
+function fShort(s) { var d = pd(s); return MS[d.getMonth()] + ' ' + d.getDate(); }
+function fLong(s) { var d = pd(s); return DOW[d.getDay()] + ', ' + MS[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear(); }
+function fRange(a, b) { if (a === b) return fLong(a); return fShort(a) + ' – ' + fShort(b) + ', ' + pd(b).getFullYear(); }
+function tipCell(text) {
+  var t = String(text || '').trim();
+  if (!t) return '—';
+  return '<span class="wrap">' + esc(t) + '</span>';
+}
+function fStamp(iso) { var d = new Date(iso); var h = d.getHours(), m = d.getMinutes(); return MS[d.getMonth()] + ' ' + d.getDate() + ', ' + (h % 12 || 12) + ':' + p2(m) + ' ' + (h < 12 ? 'AM' : 'PM'); }
+function dy(n) { return num(n) + (Math.abs(n) === 1 ? ' day' : ' days'); }
+function num(n) { return String(Math.round(n * 100) / 100); }
+function uid() { return 'x' + Math.random().toString(36).slice(2, 9); }
+function nextBizDay(s) { while (isWE(s)) s = addDays(s, 1); return s; }
+
+/* ---------- holidays ---------- */
+function nth(y, m, wd, n) { var d = new Date(y, m, 1); var off = (wd - d.getDay() + 7) % 7; return new Date(y, m, 1 + off + (n - 1) * 7); }
+function lastWd(y, m, wd) { var d = new Date(y, m + 1, 0); var off = (d.getDay() - wd + 7) % 7; return new Date(y, m, d.getDate() - off); }
+function usHolidayDefs(y) {
+  return [[new Date(y, 0, 1), "New Year's Day"], [nth(y, 0, 1, 3), 'Martin Luther King Jr. Day'], [nth(y, 1, 1, 3), "Presidents' Day"],
+    [lastWd(y, 4, 1), 'Memorial Day'], [new Date(y, 5, 19), 'Juneteenth'], [new Date(y, 6, 4), 'Independence Day'], [nth(y, 8, 1, 1), 'Labor Day'],
+    [nth(y, 9, 1, 2), 'Columbus Day'], [new Date(y, 10, 11), 'Veterans Day'], [nth(y, 10, 4, 4), 'Thanksgiving Day'], [new Date(y, 11, 25), 'Christmas Day']];
+}
+function defaultClosed(name) { return name !== 'Martin Luther King Jr. Day'; }
+function holStart(h) { return h.date; }
+function holEnd(h) { return (h.end && h.end >= h.date) ? h.end : h.date; }
+function holDateLabel(h) {
+  var a = holStart(h), b = holEnd(h);
+  return a === b ? fLong(a) : fRange(a, b);
+}
+function holDays(h) {
+  var out = [], s = holStart(h), b = holEnd(h), g = 0;
+  while (s <= b && g++ < 400) { out.push(s); s = addDays(s, 1); }
+  return out;
+}
+function holidayMap() {
+  var m = {};
+  (st.holidays || []).forEach(function (h) {
+    holDays(h).forEach(function (s) { m[s] = h; });
+  });
+  return m;
+}
+function isClosedHol(s) { var h = holAt(s); return !!(h && h.closed); }
+function isPtoa(h) { return !!(h && h.closed && h.ptoa); }
+function holBadge(h) {
+  if (isPtoa(h)) return ' <span class="badge">PTOA · paid full 8-hour day</span>';
+  if (h && h.closed) return ' <span class="badge">Office closed</span>';
+  return ' <span class="badge off">Workday</span>';
+}
+function holMark(h) { return isPtoa(h) ? 'P' : (h && h.closed ? 'H' : 'W'); }
+function holTitle(h) {
+  if (isPtoa(h)) return h.name + ' · PTOA, paid full 8-hour day';
+  if (h && h.closed) return h.name + ' · office closed';
+  return h.name + ' · workday, office open';
+}
+var HM = {};
+function holAt(s) { return HM[s] || null; }
+
+/* ---------- seed + state ---------- */
+var st;
+function newFeedToken() {
+  try { if (window.OfficeCloud && OfficeCloud.newSecret) return OfficeCloud.newSecret().slice(0, 32); } catch (e) {}
+  return uid() + uid() + uid() + uid();
+}
+function defaultHolidays() {
+  var list = [], y0 = new Date().getFullYear();
+  for (var yi = y0 - 1; yi <= y0 + 2; yi++) {
+    usHolidayDefs(yi).forEach(function (x) {
+      list.push({ id: 'us-' + yi + '-' + fd(x[0]), date: fd(x[0]), name: x[1], closed: defaultClosed(x[1]), ptoa: false });
+    });
+  }
+  // Office closures carried over from the reviewed Hub demo. Review them in Time Off > Settings > Time Off.
+  list.push({ id: 'h1', date: y0 + '-11-27', name: 'Office Thanksgiving - PTOA', closed: true, ptoa: true });
+  list.push({ id: 'h2', date: y0 + '-12-24', end: (y0 + 1) + '-01-01', name: 'Office holiday break', closed: true, ptoa: true });
+  return list;
+}
+function seed() {
+  return {
+    v: 12, me: '', staff: [],
+    policies: [
+      { id: 'p1', name: 'Vacation', limit: null, approvals: 1, custom: true, accrual: 'year', carry: null, notice: 7, maxRun: null, neg: true },
+      { id: 'p2', name: 'Sick Day', limit: null, approvals: 0, custom: true, accrual: 'year', carry: null, notice: 0, maxRun: null, neg: true },
+      { id: 'p3', name: 'Work From Home Request', limit: 5, approvals: 1, custom: false, accrual: 'year', carry: null, notice: 1, maxRun: 2, neg: false },
+      { id: 'p4', name: 'Comp Time', limit: null, approvals: 1, custom: true, accrual: 'year', carry: null, notice: 1, maxRun: null, neg: true }],
+    holidays: defaultHolidays(),
+    settings: { ysM: 1, ysD: 1, hours: 8, name: 'Callahan Office', feedToken: newFeedToken(), selfApprove: true, remindAfter: 2, upcomingDays: 1, digestDay: 1 },
+    admins: [], schedules: {}, adjustments: [], requests: [], usedArchive: [], tasks: [], nlog: [],
+    names: {}, approverIds: [], hubUrl: ''
+  };
+}
+
+/* ---------- storage: Hub Google storage (Apps Script), app 'timeoff', same board key ---------- */
+var SYNC = { cfg: null, rev: 0, base: null, loaded: false, loading: null, failed: false, off: false, err: '',
+  saving: false, again: false, timer: null, queue: [], lastFetch: 0 };
+var LOCAL_ONLY = { me: 1, staff: 1 };
+function snapshot() { var c = {}; Object.keys(st).forEach(function (k) { if (!LOCAL_ONLY[k]) c[k] = st[k]; }); return JSON.stringify(c); }
+function normalize(o) {
+  var d = seed();
+  if (!o || typeof o !== 'object' || Array.isArray(o)) o = d;
+  Object.keys(d).forEach(function (k) { if (o[k] == null) o[k] = d[k]; });
+  Object.keys(d.settings).forEach(function (k) { if (o.settings[k] == null) o.settings[k] = d.settings[k]; });
+  ['policies', 'holidays', 'admins', 'adjustments', 'requests', 'usedArchive', 'tasks', 'nlog', 'approverIds'].forEach(function (k) { if (!Array.isArray(o[k])) o[k] = []; });
+  if (!o.schedules || typeof o.schedules !== 'object') o.schedules = {};
+  if (!o.names || typeof o.names !== 'object') o.names = {};
+  o.v = 12;
+  o.me = st ? st.me : ''; o.staff = st ? st.staff : [];
+  return o;
+}
+function adoptObj(o) { st = normalize(o); HM = holidayMap(); }
+function storageMsg() {
+  if (SYNC.off) return 'Time Off needs the Hub’s Google storage. Ask the office owner to connect it in Settings.';
+  return 'Couldn’t reach Office Hub storage' + (SYNC.err ? ' (' + SYNC.err + ')' : '') + '. Close and reopen Office Hub to try again.';
+}
+function errCode(err) { return String((err && (err.code || err.message)) || 'error'); }
+function cloudCfg() {
+  if (SYNC.cfg) return Promise.resolve(SYNC.cfg);
+  if (typeof OfficeCloud === 'undefined' || !window.t) return Promise.resolve(null);
+  return OfficeCloud.getConfig(window.t).then(function (c) {
+    if (c && OfficeCloud.isOn(c)) { SYNC.cfg = c; return c; }
+    return null;
+  });
+}
+function loadRemote() {
+  if (SYNC.loading) return SYNC.loading;
+  SYNC.loading = cloudCfg().then(function (cfg) {
+    if (!cfg) { SYNC.off = true; return; }
+    try { if (window.t && window.t.board) window.t.board('url').then(function (b) { if (b && b.url) SYNC.boardUrl = b.url; }, function () {}); } catch (e) {}
+    return OfficeCloud.getWithClaim(cfg, TO_APP).then(function (r) {
+      SYNC.rev = r.rev; SYNC.lastFetch = Date.now(); SYNC.failed = false; SYNC.off = false;
+      if (r.has) { adoptObj(JSON.parse(r.body)); SYNC.base = r.body; }
+      else { adoptObj(seed()); SYNC.base = null; SYNC.loaded = true; sync(); save(); } // first open creates the record
+    });
+  }).catch(function (err) { SYNC.failed = true; SYNC.err = errCode(err); }).then(function () {
+    SYNC.loaded = true; SYNC.loading = null; afterLoad();
+  });
+  return SYNC.loading;
+}
+/* Pull newer data (someone else saved) when a Time Off view opens or every minute. Never while saving. */
+function refreshRemote(force) {
+  if (!SYNC.loaded || SYNC.failed || SYNC.off || !SYNC.cfg || SYNC.saving || SYNC.timer || SYNC.loading) return Promise.resolve(false);
+  if (!force && Date.now() - SYNC.lastFetch < 20000) return Promise.resolve(false);
+  SYNC.lastFetch = Date.now();
+  return OfficeCloud.get(SYNC.cfg.u, TO_APP, SYNC.cfg.s).then(function (r) {
+    if (SYNC.saving || SYNC.timer || !r.has || r.rev === SYNC.rev) return false;
+    SYNC.rev = r.rev; SYNC.base = r.body; adoptObj(JSON.parse(r.body)); afterLoad(); return true;
+  }, function () { return false; });
+}
+/* 3-way merge used when two people save at the same time (CONFLICT): lists with ids merge per item,
+   objects merge per key, anything else keeps this browser's change only if it made one. */
+function jsEq(a, b) { return JSON.stringify(a) === JSON.stringify(b); }
+function isIdList(x) { return Array.isArray(x) && x.length > 0 && x.every(function (v) { return v && typeof v === 'object' && v.id != null; }); }
+function merge3(base, loc, rem) {
+  if (jsEq(loc, base)) return rem === undefined ? loc : rem;
+  if (jsEq(rem, base) || rem === undefined) return loc;
+  if (loc === undefined) return undefined; // deleted here
+  var bothLists = Array.isArray(loc) && Array.isArray(rem) && (isIdList(loc) || isIdList(rem) || isIdList(base));
+  if (bothLists && (!base || Array.isArray(base))) {
+    var bm = {}, lm = {}, out = [], seen = {};
+    (base || []).forEach(function (x) { if (x && x.id != null) bm[x.id] = x; });
+    loc.forEach(function (x) { if (x && x.id != null) lm[x.id] = x; });
+    rem.forEach(function (x) {
+      if (!x || x.id == null) return;
+      seen[x.id] = 1;
+      if (bm[x.id] && !lm[x.id]) return; // deleted in this browser
+      var v = lm[x.id] ? merge3(bm[x.id], lm[x.id], x) : x;
+      if (v !== undefined) out.push(v);
+    });
+    loc.forEach(function (x) { if (x && x.id != null && !seen[x.id] && !bm[x.id]) out.push(x); }); // new here
+    return out;
+  }
+  if (loc && rem && typeof loc === 'object' && typeof rem === 'object' && !Array.isArray(loc) && !Array.isArray(rem)) {
+    var o = {}, b = (base && typeof base === 'object' && !Array.isArray(base)) ? base : {};
+    var keys = {}; Object.keys(loc).concat(Object.keys(rem), Object.keys(b)).forEach(function (k) { keys[k] = 1; });
+    Object.keys(keys).forEach(function (k) {
+      var v = merge3(b[k], loc[k], rem[k]);
+      if (v !== undefined) o[k] = v;
+    });
+    return o;
+  }
+  return loc;
+}
+/* Shared lookups the Apps Script needs to send email (names, who approves, the board link). */
+function stampShared() {
+  st.names = st.names || {};
+  st.staff.forEach(function (e) { if (e.id && e.name) st.names[e.id] = e.name; });
+  st.approverIds = st.staff.filter(function (e) { return isAdminMember(e); }).map(function (e) { return e.id; });
+  if (SYNC.boardUrl) st.hubUrl = SYNC.boardUrl;
+}
+function save() {
+  if (!SYNC.loaded || SYNC.failed || SYNC.off || !SYNC.cfg) { if (SYNC.loaded) toast(storageMsg()); return false; }
+  stampShared();
+  clearTimeout(SYNC.timer);
+  SYNC.timer = setTimeout(function () { SYNC.timer = null; flushSave(); }, 250);
+  return true;
+}
+function flushSave() {
+  if (SYNC.saving) { SYNC.again = true; return; }
+  SYNC.saving = true; SYNC.again = false;
+  var tries = 0, merged = false;
+  function attempt() {
+    var body = snapshot();
+    return OfficeCloud.put(SYNC.cfg.u, TO_APP, SYNC.cfg.s, body, SYNC.rev).then(function (w) {
+      SYNC.rev = w.rev; SYNC.base = body; SYNC.lastFetch = Date.now();
+    }, function (err) {
+      if (err && err.code === 'CONFLICT' && tries++ < 4) {
+        return OfficeCloud.get(SYNC.cfg.u, TO_APP, SYNC.cfg.s).then(function (r) {
+          var base = SYNC.base ? JSON.parse(SYNC.base) : {};
+          var remote = r.has ? JSON.parse(r.body) : {};
+          adoptObj(merge3(base, JSON.parse(snapshot()), remote));
+          SYNC.rev = r.rev; SYNC.base = r.has ? r.body : null; merged = true;
+          stampShared();
+          return attempt();
+        });
+      }
+      throw err;
+    });
+  }
+  attempt().then(function () {
+    SYNC.saving = false;
+    flushNotify();
+    if (SYNC.again) return flushSave();
+    if (merged) afterLoad();
+  }, function (err) {
+    SYNC.saving = false;
+    var c = errCode(err);
+    toast(c === 'TOO_BIG' ? 'Time Off data is too large to save. Use Settings › Time Off › Clean up history.' : 'Couldn’t save to Office Hub storage (' + c + '). Your last change may not be saved; reopen Office Hub and try again.');
+    if (SYNC.again) flushSave();
+  });
+}
+/* Emails: queued by notify(), posted to the Apps Script after the save that contains the change. */
+function flushNotify() {
+  if (!SYNC.queue.length || !SYNC.cfg || !window.Docs || !Docs.postOfficeRequest) return;
+  var q = SYNC.queue.splice(0, SYNC.queue.length);
+  q.forEach(function (n) {
+    Docs.postOfficeRequest(SYNC.cfg.u, { mode: 'timeoffnotify', key: SYNC.cfg.s, kind: n.kind, id: n.id }).then(function (res) {
+      if (!res || !res.ok) return;
+      var miss = (res.missing || []).filter(Boolean);
+      if (miss.length) toast('No email on file for ' + miss.join(', ') + ', so no email was sent to them. They can add one in Settings.');
+    });
+  });
+}
+function timeoffPost(mode, extra) {
+  if (!SYNC.cfg || !window.Docs || !Docs.postOfficeRequest) return Promise.resolve({ ok: false, code: 'NO_STORAGE' });
+  var p = { mode: mode, key: SYNC.cfg.s }; Object.keys(extra || {}).forEach(function (k) { p[k] = extra[k]; });
+  return Docs.postOfficeRequest(SYNC.cfg.u, p);
+}
+function afterLoad() {
+  sync(); refreshNav();
+  try { if (typeof window.renderSidebarUser === 'function') window.renderSidebarUser(); } catch (e) {}
+  try { if (typeof window.renderAll === 'function' && window.state) window.renderAll(); } catch (e) {}
+  var act = document.querySelector('.nav-btn.is-active'), name = act && act.getAttribute('data-section');
+  try {
+    if (name === 'overview' && typeof window.renderOverview === 'function') window.renderOverview();
+    if (name === 'settings') { if (typeof window.renderSettings === 'function') window.renderSettings(); var slot = $('to-ics-slot'); if (slot) slot.innerHTML = icsCard(); }
+  } catch (e) {}
+  if (cur && !$('to-ov').hidden) return; // a Time Off dialog is open: don't redraw under it
+  if (cur) render();
+}
+
+/* ---------- lookups + math ---------- */
+function emp(id) { return (st.staff.filter(function (e) { return e.id === id; })[0] || { id: id, name: 'Former member' }); }
+function initialsOf(name) {
+  var p = String(name || '').trim().split(/\s+/).filter(Boolean);
+  if (!p.length) return '?';
+  if (p.length === 1) return p[0].slice(0, 2).toUpperCase();
+  return (p[0].charAt(0) + p[p.length - 1].charAt(0)).toUpperCase();
+}
+function avatarColor(id) {
+  var colors = ['#1b365d', '#2a4a73', '#0f4c5c', '#2f5d50', '#3d4e6b'];
+  var n = 0, s = String(id || '');
+  for (var i = 0; i < s.length; i++) n = ((n * 33) + s.charCodeAt(i)) >>> 0;
+  return colors[n % colors.length];
+}
+function avatarHtml(person) {
+  person = person || {};
+  if (person.avatarUrl) return '<img class="avatar" src="' + esc(person.avatarUrl) + '" alt="">';
+  return '<span class="avatar" style="background:' + avatarColor(person.id) + '">' + esc(person.initials || initialsOf(person.name)) + '</span>';
+}
+function whoHtml(person, extra) {
+  person = person || { name: 'Unknown' };
+  return '<span class="who' + (extra ? ' ' + extra : '') + '">' + avatarHtml(person) + '<span class="who-name">' + esc(person.name) + '</span></span>';
+}
+function barLabel(r, span) {
+  var p = pol(r.pol) || { name: 'Time off' };
+  if (r.mode === 'custom') return tcompact(r);
+  if (span <= 1) return p.name.charAt(0).toUpperCase() + '.';
+  if (polKey(p) === 'wfh') return 'Work from home';
+  return p.name;
+}
+function holTipText(h) {
+  var status = isPtoa(h) ? 'PTOA · paid full 8-hour day' : (h.closed ? 'Office closed' : 'Workday');
+  var lines = [h.name, status];
+  if (holStart(h) !== holEnd(h)) lines.push(holDateLabel(h));
+  return lines.join('\n');
+}
+function barTipText(e, r) {
+  var p = pol(r.pol) || { name: 'Time off' };
+  if (!isAdmin()) return p.name + (r.mode === 'custom' ? ' · Out ' + tlabel(r) + (r.start !== r.end ? ' each day' : '') : '');
+  var when = r.mode === 'custom' ? (fLong(r.start) + (r.start !== r.end ? ' – ' + fLong(r.end) : '') + '\n' + 'Hours\t' + tlabel(r) + (r.start !== r.end ? ' each day' : '')) : fRange(r.start, r.end);
+  var lines = [e.name, p.name + ' · ' + (r.status === 'pending' ? 'Pending approval' : 'Approved')];
+  lines.push('Dates\t' + when.split('\n')[0]);
+  if (when.indexOf('\n') >= 0) lines.push(when.split('\n')[1]);
+  lines.push('Time off\t' + durPlain(r));
+  if (r.reason) lines.push('Reason\t' + r.reason);
+  if (r.status === 'pending') lines.push('Submitted\t' + fStamp(r.submitted));
+  else if (r.auto) lines.push('Approver\tAuto-approved (no approval needed)');
+  else if (r.by) lines.push('Approver\t' + emp(r.by).name + (r.at ? ' · ' + fStamp(r.at) : ''));
+  if (r.note) lines.push('Note\t' + r.note);
+  return lines.join('\n');
+}
+function bindCalTips(scope) {
+  var tip = $('cal-tip');
+  if (!tip) {
+    tip = document.createElement('div');
+    tip.id = 'cal-tip';
+    tip.className = 'cal-tip to-scope';
+    tip.hidden = true;
+    document.body.appendChild(tip);
+  }
+  function hide() { tip.hidden = true; }
+  function place(el) {
+    var r = el.getBoundingClientRect(), tw = tip.offsetWidth, th = tip.offsetHeight;
+    var left = Math.min(Math.max(8, r.left + r.width / 2 - tw / 2), window.innerWidth - tw - 8);
+    var top = r.top - th - 10, below = false;
+    if (top < 8) { top = r.bottom + 10; below = true; }
+    tip.classList.toggle('is-below', below);
+    var ax = Math.min(Math.max(14, r.left + r.width / 2 - left), tw - 14);
+    tip.style.setProperty('--arrow-x', ax + 'px');
+    tip.style.left = left + 'px';
+    tip.style.top = top + 'px';
+  }
+  function show(el) {
+    var raw = el.getAttribute('data-tip');
+    if (!raw) return;
+    tip.innerHTML = raw.split('\n').map(function (line, i) {
+      if (i === 0) return '<div class="tip-title">' + esc(line) + '</div>';
+      var kv = line.split('\t');
+      if (kv.length > 1) return '<div class="tip-row"><span class="tip-k">' + esc(kv[0]) + '</span><span class="tip-v">' + esc(kv.slice(1).join(' ')) + '</span></div>';
+      return '<div class="tip-sub">' + esc(line) + '</div>';
+    }).join('');
+    tip.hidden = false;
+    place(el);
+  }
+  scope.querySelectorAll('[data-tip]').forEach(function (el) {
+    el.addEventListener('mouseenter', function () { show(el); });
+    el.addEventListener('mouseleave', hide);
+    el.addEventListener('focus', function () { show(el); });
+    el.addEventListener('blur', hide);
+  });
+  hide();
+}
+function pol(id) { return st.policies.filter(function (p) { return p.id === id; })[0]; }
+function me() { return emp(st.me); }
+function isOwner(m) { return !!(m && window.Docs && Docs.isAdmin && Docs.isAdmin(m, window.state && window.state.admin)); }
+function isAdminMember(m) { return !!(m && m.id && (isOwner(m) || (st.admins || []).indexOf(m.id) >= 0)); }
+function isAdmin() { return isAdminMember(me()); }
+function adminCount() { return st.staff.filter(function (e) { return isAdminMember(e); }).length; }
+function approvers() { return st.staff.filter(function (e) { return e.admin; }); }
+function H() { return st.settings.hours; }
+var WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function schedOf(id) {
+  var s = (st.schedules || {})[id];
+  var days = s && s.days && s.days.length ? s.days.slice().sort() : [1, 2, 3, 4, 5];
+  return { days: days, hours: s && +s.hours > 0 ? +s.hours : H(), custom: !!(s && ((s.days && s.days.join(',') !== '1,2,3,4,5') || +s.hours > 0)) };
+}
+function worksOn(id, s) { return schedOf(id).days.indexOf(pd(s).getDay()) >= 0; }
+function schedDaysLabel(id) {
+  var d = schedOf(id).days;
+  if (d.join(',') === '1,2,3,4,5') return 'Mon – Fri';
+  return d.map(function (x) { return WD[x]; }).join(', ');
+}
+function schedLabel(id) { var s = schedOf(id); return schedDaysLabel(id) + ' · ' + num(s.hours) + ' hrs/day'; }
+function workdaysFor(id, a, b) { var out = [], s = a, g = 0; while (s <= b && g++ < 400) { if (worksOn(id, s) && !isClosedHol(s)) out.push(s); s = addDays(s, 1); } return out; }
+function workdays(a, b) { var out = [], s = a, g = 0; while (s <= b && g++ < 400) { if (!isWE(s) && !isClosedHol(s)) out.push(s); s = addDays(s, 1); } return out; }
+function hoursOf(r) { var n = workdaysFor(r.emp, r.start, r.end).length; return n * (r.mode === 'custom' ? (tmin(r.to) - tmin(r.from)) / 60 : schedOf(r.emp).hours); }
+function daysOf(r) { return hoursOf(r) / schedOf(r.emp).hours; }
+function period(t) {
+  var y = pd(t).getFullYear(); var s = y + '-' + p2(st.settings.ysM) + '-' + p2(st.settings.ysD);
+  if (s > t) { y--; s = y + '-' + p2(st.settings.ysM) + '-' + p2(st.settings.ysD); }
+  var e = addDays((y + 1) + '-' + p2(st.settings.ysM) + '-' + p2(st.settings.ysD), -1);
+  return { start: s, end: e };
+}
+function hasLimit(p) { return !!(p && p.limit != null && p.limit !== ''); }
+function polKey(p) {
+  var n = ((p && p.name) || '').toLowerCase();
+  if (n.indexOf('sick') >= 0) return 'sick';
+  if (n.indexOf('work from home') >= 0 || n === 'wfh') return 'wfh';
+  if (n.indexOf('comp') >= 0) return 'comp';
+  if (n.indexOf('vacation') >= 0) return 'vac';
+  return 'other';
+}
+function rawUsed(empId, polId, per) {
+  var used = 0, pend = 0, adj = 0, inP = function (d) { return d >= per.start && d <= per.end; };
+  st.adjustments.forEach(function (a) { if (a.emp === empId && a.pol === polId && inP(a.date)) adj += +a.days; });
+  st.requests.forEach(function (r) { if (r.emp === empId && r.pol === polId && inP(r.start)) { if (r.status === 'approved') used += daysOf(r); else if (r.status === 'pending') pend += daysOf(r); } });
+  (st.usedArchive || []).forEach(function (a) { if (a.emp === empId && a.pol === polId && inP(a.date)) used += +a.days; }); // v19: cleaned-up history still counts
+  return { used: used, pend: pend, adj: adj };
+}
+function accruedOf(p, per, t) {
+  if (p.accrual !== 'month') return +p.limit;
+  var a = pd(per.start), b = pd(t), months = (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth()) + 1;
+  months = Math.max(0, Math.min(12, months));
+  return Math.round(+p.limit * months / 12 * 4) / 4;
+}
+function carryOf(p, empId, per) {
+  if (p.carry == null || p.carry === '' || p.carry === 0) return 0;
+  var prev = period(addDays(per.start, -1)), u = rawUsed(empId, p.id, prev), left = +p.limit + u.adj - u.used;
+  if (left <= 0) return 0;
+  return p.carry === 'all' ? left : Math.min(left, +p.carry);
+}
+function balance(empId, polId, t) {
+  var p = pol(polId); t = t || todayStr(); var per = period(t); if (!hasLimit(p)) return { allow: 0, adj: 0, used: 0, pend: 0, remaining: 0, none: true };
+  var u = rawUsed(empId, polId, per), acc = accruedOf(p, per, t < todayStr() ? todayStr() : t), carry = carryOf(p, empId, per);
+  return { limit: +p.limit, accrued: acc, carry: carry, allow: acc + carry, adj: u.adj, used: u.used, pend: u.pend, remaining: acc + carry + u.adj - u.used };
+}
+function polRuleText(p) {
+  var out = [];
+  if (hasLimit(p)) {
+    out.push(p.accrual === 'month' ? 'Earned monthly (' + dy(+p.limit / 12) + '/mo)' : 'Full limit at year start');
+    out.push(p.carry === 'all' ? 'All unused carries over' : (p.carry ? 'Up to ' + dy(+p.carry) + ' carries over' : 'No carryover'));
+    out.push(p.neg ? 'Can go over (warning)' : 'Can’t go over limit');
+  }
+  out.push(+p.notice ? dy(+p.notice).replace('day', 'day') + ' notice' : 'No notice needed');
+  if (+p.maxRun) out.push('Max ' + dy(+p.maxRun) + ' per request');
+  return out.join(' · ');
+}
+function statusBadge(s) { var c = s === 'approved' ? 'ok' : s === 'rejected' ? 'bad' : s === 'cancelled' ? 'off' : ''; return '<span class="badge ' + c + '">' + s.charAt(0).toUpperCase() + s.slice(1) + '</span>'; }
+function durText(r) { var d = daysOf(r), h = hoursOf(r); return num(d) + (d === 1 ? ' day' : ' days') + ' <span class="sub">(' + num(h) + ' hrs)</span>'; }
+function durPlain(r) { var d = daysOf(r); return num(d) + (d === 1 ? ' day' : ' days') + ' (' + num(hoursOf(r)) + ' hrs)'; }
+function dateText(r) { return fRange(r.start, r.end) + (r.mode === 'custom' ? '<div class="sub"><b>' + tlabel(r) + '</b>' + (r.start !== r.end ? ' each day' : '') + '</div>' : ''); }
+/* ---------- ui helpers ---------- */
+var toastT;
+function toast(msg) { var t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { t.hidden = true; }, 3200); if (typeof window.toastTimer !== 'undefined') clearTimeout(window.toastTimer); }
+var dlgOk = null;
+function modal(title, body, ok, onOk, o) {
+  o = o || {};
+  var dlg = $('to-dlg'); dlg.className = 'dialog' + (o.small ? ' small' : '');
+  dlg.innerHTML = '<h2>' + esc(title) + '</h2>' + body + '<div id="to-dlg-err" class="error" role="alert"></div><div class="dialog-actions"><button type="button" class="ghost" id="to-dlg-cancel">' + (ok ? 'Cancel' : 'Close') + '</button>' + (ok ? '<button type="submit" class="' + (o.danger ? 'danger' : 'primary') + '">' + esc(ok) + '</button>' : '') + '</div>';
+  dlgOk = onOk; $('to-ov').hidden = false;
+  $('to-dlg-cancel').onclick = closeModal;
+  if (o.init) o.init(dlg);
+}
+function closeModal() { $('to-ov').hidden = true; dlgOk = null; }
+$('to-dlg').addEventListener('submit', function (e) {
+  e.preventDefault(); if (!dlgOk) return;
+  var err = dlgOk($('to-dlg')); if (err) $('to-dlg-err').textContent = err; else closeModal();
+});
+$('to-ov').addEventListener('mousedown', function (e) { if (e.target === $('to-ov')) closeModal(); });
+function ico(n) {
+  var p = { ann: '<path d="M4 8v6h2.5L14 19V3L6.5 8H4z"/><path d="M16.2 8.2a4.2 4.2 0 0 1 0 5.6"/><path d="M18.4 6.4a7.2 7.2 0 0 1 0 9.2"/>', docs: '<path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><path d="M10 12h5M10 16h5"/>', pw: '<rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5"/>', tosettings: '', overview: '<path d="M4 8v6h2.5L14 19V3L6.5 8H4z"/><path d="M16.2 8.2a4.2 4.2 0 0 1 0 5.6"/>', mine: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>', calendar: '<rect x="3.5" y="5" width="17" height="15" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/>', approvals: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>' };
+  p.tosettings = p.settings;
+  return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + p[n] + '</svg>';
+}
+function iconBtn(act, id, label, svg, del) {
+  var short = (del || /delete/i.test(label)) ? 'Delete' : 'Edit';
+  return '<button type="button" class="text-act' + (del ? ' del' : '') + '" data-act="' + act + '" data-id="' + id + '" title="' + label + '" aria-label="' + label + '">' + svg + '<span>' + short + '</span></button>';
+}
+var ICO_EDIT = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
+var ICO_DEL = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>';
+
+/* ---------- email notifications: admin-defined formats; the Apps Script (v10) renders the same format and sends ---------- */
+var EM_EVENTS = [
+  ['submitted', 'Request submitted'], ['approved', 'Request approved'], ['rejected', 'Request rejected'],
+  ['cancelled', 'Request cancelled'], ['reminder', 'Reminder: requests waiting'], ['upcoming', 'Upcoming time off reminder'], ['digest', 'Weekly who’s out digest']];
+var EM_FIELDS = [
+  ['name', 'Employee name'], ['type', 'Time off type'], ['dates', 'Dates'], ['hours', 'Custom hours (out times)'],
+  ['duration', 'Duration (days and hours)'], ['reason', 'Reason'], ['status', 'Status'], ['approverName', 'Approver name'],
+  ['approverNote', 'Approver note'], ['decided', 'Decision time'], ['balance', 'Remaining balance'], ['submitted', 'Submitted time'],
+  ['schedule', 'Work schedule'], ['hubLink', 'Link to Office Hub']];
+function emDefaults() {
+  return {
+    events: {
+      submitted: { on: true, req: false, app: true,
+        subj: { req: 'Time off: Request received - {name}, {type} ({dates})', app: 'Time off: New request - {name}, {type} ({dates})' },
+        intro: { req: 'Request received - {name}', app: 'New request - {name}' } },
+      approved: { on: true, req: true, app: false,
+        subj: { req: 'Time off: Approved - {name}, {type} ({dates})', app: 'Time off: Approved - {name}, {type} ({dates})' },
+        intro: { req: 'Approved - {name}', app: 'Approved - {name}' } },
+      rejected: { on: true, req: true, app: false,
+        subj: { req: 'Time off: Rejected - {name}, {type} ({dates})', app: 'Time off: Rejected - {name}, {type} ({dates})' },
+        intro: { req: 'Rejected - {name}', app: 'Rejected - {name}' } },
+      cancelled: { on: false, req: false, app: true,
+        subj: { req: 'Time off: Cancelled - {name}, {type} ({dates})', app: 'Time off: Cancelled - {name}, {type} ({dates})' },
+        intro: { req: 'Cancelled - {name}', app: 'Cancelled - {name}' } },
+      upcoming: { on: false, req: true, app: true,
+        subj: { req: 'Time off: Upcoming - {name}, {type} ({dates})', app: 'Time off: Upcoming - {name}, {type} ({dates})' },
+        intro: { req: 'Upcoming - {name}', app: 'Upcoming - {name}' } },
+      digest: { on: false, req: false, app: true,
+        subj: { req: '', app: 'Time off: Who’s out this week ({count})' },
+        intro: { req: '', app: 'Approved time off this week' } },
+      reminder: { on: false, req: false, app: true,
+        subj: { req: '', app: 'Time off: {count} request(s) waiting for approval' },
+        intro: { req: '', app: 'Waiting for approval' } }
+    },
+    fields: {
+      req: ['type', 'dates', 'hours', 'duration', 'status', 'approverName', 'approverNote', 'balance', 'hubLink'],
+      app: ['name', 'type', 'dates', 'hours', 'duration', 'reason', 'status', 'approverName', 'approverNote', 'balance', 'submitted', 'hubLink']
+    }
+  };
+}
+function emCfg() {
+  var d = emDefaults();
+  if (!st.settings.email) st.settings.email = d;
+  var c = st.settings.email;
+  EM_EVENTS.forEach(function (ev) { if (!c.events[ev[0]]) c.events[ev[0]] = d.events[ev[0]]; });
+  if (!c.fields) c.fields = d.fields;
+  return c;
+}
+function firstName(n) { return String(n || '').split(/\s+/)[0] || ''; }
+function emCtx(kind, r, list) {
+  var e = r ? emp(r.emp) : null, p = r ? pol(r.pol) : null;
+  var appr = r && r.auto && r.status !== 'cancelled' ? 'Auto-approval' : (r && r.by ? emp(r.by).name : (approvers()[0] || {}).name || 'the office');
+  return { name: e ? e.name : '', first: e ? firstName(e.name) : '', type: p ? p.name : 'time off', dates: r ? isoRange(r) : '',
+    status: r ? r.status.charAt(0).toUpperCase() + r.status.slice(1) : '', approver: appr,
+    approvers: approvers().map(function (a) { return a.name; }).join(' and ') || 'the office', office: 'Callahan Office', count: list ? String(list.length) : '1' };
+}
+function isoRange(r) { return r.start === r.end ? r.start : r.start + ' to ' + r.end; }
+function ctStamp(iso) {
+  try { return new Date(iso).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/, (\d{1,2}:\d{2})/, ' $1').replace(/\u202f/g, ' ') + ' CT'; } catch (e) { return fStamp(iso); }
+}
+function fillTpl(s, ctx) { return String(s || '').replace(/\{(\w+)\}/g, function (m, k) { return ctx[k] != null ? ctx[k] : m; }); }
+function emFieldRows(aud, r) {
+  var f = emCfg().fields[aud], rows = [], p = pol(r.pol), e = emp(r.emp);
+  function add(k, label, v) { if (f.indexOf(k) >= 0 && v) rows.push([label, v]); }
+  add('name', 'Who', e.name);
+  add('type', 'Type', p.name);
+  add('dates', 'Dates', isoRange(r));
+  add('hours', 'Hours out', r.mode === 'custom' ? tlabel(r) + (r.start !== r.end ? ' each day' : '') : '');
+  add('duration', 'Days', num(daysOf(r)) + (r.mode === 'custom' ? ' (' + num(hoursOf(r)) + ' hrs)' : ''));
+  add('reason', 'Reason', r.reason);
+  add('status', 'Status', r.status.charAt(0).toUpperCase() + r.status.slice(1));
+  add('approverName', 'Approver', r.status === 'pending' ? '' : (r.auto ? 'Auto-approved' : (r.by ? emp(r.by).name + (r.override ? ' (admin override)' : '') : '')));
+  add('approverNote', 'Approver note', r.note && r.note !== 'Cancelled by employee' ? r.note : '');
+  add('decided', 'Decided', r.at && r.status !== 'pending' ? ctStamp(r.at) : '');
+  if (hasLimit(p)) { var b = balance(r.emp, r.pol, r.start); add('balance', p.name + ' left', dy(b.remaining) + ' of ' + dy(b.allow + b.adj) + (b.pend ? ' (' + dy(b.pend) + ' pending)' : '')); }
+  add('submitted', r.override ? 'Added' : 'Submitted', ctStamp(r.submitted));
+  add('schedule', 'Work schedule', schedOf(r.emp).custom ? schedLabel(r.emp) : '');
+  return rows;
+}
+/* v17: Calvin's live Time Off email (Apple Mail): grey page, rounded white card, seal, CALLAHAN OFFICE caps,
+   navy title, grey subtitle (= opening line), coloured status pill, two-column detail rows, grey footer.
+   Sender name: Callahan Office Time Off. The Apps Script attaches the seal inline (cid:seal); the preview swaps __TO_SEAL__. */
+var EM_FROM = 'Callahan Office Time Off';
+var EM_BADGE = { submitted: ['New request', '#e8890c'], approved: ['Approved', '#15803d'], rejected: ['Rejected', '#c2410c'], cancelled: ['Cancelled', '#6b7280'],
+  reminder: ['Waiting for approval', '#e8890c'], upcoming: ['Upcoming', '#1b365d'], digest: ['Who’s out', '#1b365d'] };
+var EM_TITLE = { submitted: 'Time Off Request', approved: 'Time Off Request', rejected: 'Time Off Request', cancelled: 'Time Off Request', reminder: 'Time Off Reminder', upcoming: 'Time Off Reminder', digest: 'Who’s Out This Week' };
+function sealSrc() { var i = document.querySelector('.sidebar-logo'); return i ? i.src : ''; }
+function withBanner(html) { return String(html || '').split('__TO_SEAL__').join(sealSrc()); }
+function emailHtml(aud, kind, r, list) {
+  var c = emCfg(), ev = c.events[kind], ctx = emCtx(kind, r, list), bd = EM_BADGE[kind] || ['Update', '#1b365d'];
+  var K = 'padding:11px 0;border-top:1px solid #e5e7eb;font-size:14px;color:#6b7280;width:34%;vertical-align:top;text-align:left;font-weight:normal;';
+  var V = 'padding:11px 0;border-top:1px solid #e5e7eb;font-size:14px;color:#111827;font-weight:bold;vertical-align:top;word-break:break-word;overflow-wrap:anywhere;';
+  var blocks = (list || [r]).map(function (x, i) {
+    var rows = emFieldRows(aud, x); if (!rows.length) return '';
+    return '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;table-layout:fixed;margin:' + (i ? '18px' : '0') + ' 0 0;">' +
+      rows.map(function (rw) { return '<tr><td style="' + K + '">' + esc(rw[0]) + '</td><td style="' + V + '">' + esc(rw[1]) + '</td></tr>'; }).join('') + '</table>';
+  }).join('');
+  var link = c.fields[aud].indexOf('hubLink') >= 0 ? '<div style="padding:18px 0 0;font-size:14px;"><a href="#" onclick="return false" style="color:#1b365d;font-weight:bold;text-decoration:underline;">Open Office Hub</a></div>' : '';
+  var sub = fillTpl(ev.intro[aud], ctx);
+  return '<div class="em-mail" style="background:#f3f4f6;padding:28px 12px;font-family:-apple-system,BlinkMacSystemFont,\'Helvetica Neue\',Arial,Helvetica,sans-serif;">' +
+    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" align="center" style="width:100%;max-width:560px;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;border-collapse:separate;overflow:hidden;">' +
+    '<tr><td style="padding:28px 28px 8px;" align="center">' +
+      '<img src="__TO_SEAL__" width="72" alt="Coat of arms of Wisconsin" style="display:block;width:72px;height:auto;margin:0 auto;border:0;outline:none;" />' +
+      '<div style="padding:12px 0 0;font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:#1b365d;font-weight:600;">CALLAHAN OFFICE</div>' +
+      '<div style="padding:6px 0 0;font-size:24px;font-weight:bold;color:#1b365d;line-height:1.25;">' + EM_TITLE[kind] + '</div>' +
+      (sub ? '<div style="padding:6px 0 0;font-size:14px;color:#6b7280;line-height:1.45;overflow-wrap:anywhere;">' + esc(sub) + '</div>' : '') +
+    '</td></tr>' +
+    '<tr><td style="padding:16px 28px 22px;">' +
+      '<div style="padding:0 0 14px;"><span style="display:inline-block;background:' + bd[1] + ';color:#ffffff;font-size:12px;font-weight:bold;padding:4px 12px;border-radius:999px;">' + bd[0] + '</span></div>' +
+      blocks + link +
+    '</td></tr>' +
+    '<tr><td style="padding:14px 28px;background:#f9fafb;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;line-height:1.5;">Sent automatically from Office Hub in Trello. Reply to reach Rep. Callahan.</td></tr>' +
+    '</table></div>';
+}
+function emailOf(id) {
+  // Preview only (admins see everyone's saved email; staff see their own). The Apps Script looks up real addresses itself.
+  try { var m = window.staffEmails || {}; if (m[id]) return m[id]; } catch (e) {}
+  return '';
+}
+function notify(kind, r, list) {
+  var c = emCfg(), ev = c.events[kind];
+  if (!ev || !ev.on || !r) return null;
+  if (!(ev.req || ev.app)) return null;
+  if (kind === 'reminder' || kind === 'digest' || kind === 'upcoming') return null; // scheduled: the Apps Script's daily run sends these
+  SYNC.queue.push({ kind: kind, id: r.id });
+  return 'email';
+}
+/* ===================== Announcements (Hub bulletins + availability) ===================== */
+function availability(day) {
+  var now = new Date(), isToday = day === todayStr(), nowM = now.getHours() * 60 + now.getMinutes();
+  return st.staff.map(function (e) {
+    var h = holAt(day);
+    if (!worksOn(e.id, day)) return { e: e, cls: 'out', txt: isWE(day) ? 'Weekend' : 'Not scheduled', sub: isWE(day) ? '' : 'Works ' + schedDaysLabel(e.id) };
+    if (h && h.closed) return { e: e, cls: 'out', txt: h.name };
+    var rs = st.requests.filter(function (r) { return r.emp === e.id && r.status === 'approved' && r.start <= day && r.end >= day; });
+    if (!rs.length) return { e: e, cls: 'in', txt: 'In the office' };
+    var r = rs[0], p = pol(r.pol);
+    if (p.name.toLowerCase().indexOf('work from home') >= 0) return { e: e, cls: 'wfh', txt: r.mode === 'custom' ? 'Working from home ' + tcompactLong(r) : 'Working from home' };
+    if (r.mode === 'custom') {
+      var win = tcompactLong(r);
+      if (isToday && (nowM < tmin(r.from) || nowM >= tmin(r.to))) return { e: e, cls: 'in', txt: 'In the office', sub: nowM < tmin(r.from) ? 'Out ' + win + ' today' : 'Was out ' + win + ', back at ' + fT(r.to) };
+      return { e: e, cls: 'part', txt: 'Out ' + win + ', back at ' + fT(r.to).replace(':00', ''), sub: p.name + ' · in the office the rest of the day' };
+    }
+    return { e: e, cls: 'out', txt: 'Out all day', sub: p.name };
+  });
+}
+function tcompactLong(r) { return tcompact(r).replace(/a$/, ' AM').replace(/p$/, ' PM').replace('a–', ' AM–'); }
+/* ---------- My Time Off ---------- */
+function rMine() {
+  var me_ = me(), per = period(todayStr());
+  var h = '<div class="page-head"><div><h1>My Time Off</h1><p class="page-sub">' + esc(me_.name) + ' · year ' + fShort(per.start) + ', ' + pd(per.start).getFullYear() + ' – ' + fShort(per.end) + ', ' + pd(per.end).getFullYear() + '</p></div><div class="head-actions"><button type="button" class="primary" data-go-tab="new">+ New request</button></div></div>';
+  h += '<div class="tabs" role="tablist">' + [['balances', 'Balances'], ['requests', 'My Requests'], ['new', 'New Request']].map(function (t) { return '<button type="button" class="chip' + (mineTab === t[0] ? ' is-active' : '') + '" data-go-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>';
+  if (mineTab === 'balances') {
+    var limited = st.policies.filter(hasLimit), others = st.policies.filter(function (p) { return !hasLimit(p); });
+    h += '<div class="bal-grid">';
+    limited.forEach(function (p) {
+      var b = balance(st.me, p.id), neg = b.remaining <= 0, pct = b.allow ? Math.min(100, Math.max(0, (b.used / (b.allow + b.adj || 1)) * 100)) : 100;
+      h += '<div class="bal"><h3><span class="pol-swatch ' + polKey(p) + '"></span>' + esc(p.name) + '</h3><div class="bal-big' + (b.remaining < 0 ? ' neg' : '') + '">' + num(b.remaining) + '<small>' + (Math.abs(b.remaining) === 1 ? 'day' : 'days') + ' left</small></div>' +
+        '<div class="meter"><div class="meter-fill' + (neg ? ' is-warn' : '') + '" style="width:' + pct + '%"></div></div>' +
+        '<div class="bal-tags"><span class="badge">' + (p.approvals ? p.approvals + ' approval required' : 'No approval needed') + '</span>' + (p.custom ? '<span class="badge">Custom hours</span>' : '') + '<span class="badge">Yearly limit</span></div>' +
+        '<dl><dt>Yearly limit</dt><dd>' + dy(b.limit) + '</dd>' + (p.accrual === 'month' ? '<dt>Earned so far</dt><dd>' + dy(b.accrued) + '</dd>' : '') + (b.carry ? '<dt>Carried over</dt><dd>+' + dy(b.carry) + '</dd>' : '') + (b.adj ? '<dt>Adjustments</dt><dd class="' + (b.adj < 0 ? 'neg' : '') + '">' + (b.adj > 0 ? '+' : '') + dy(b.adj) + '</dd>' : '') + '<dt>Used</dt><dd>' + dy(b.used) + '</dd>' + (b.pend ? '<dt>Pending approval</dt><dd>' + dy(b.pend) + '</dd>' : '') + '<dt>Remaining</dt><dd class="' + (b.remaining < 0 ? ' neg' : '') + '">' + dy(b.remaining) + '</dd></dl>' +
+        (b.remaining <= 0 ? '<div class="red-note" style="margin:0">' + (b.remaining < 0 ? 'Over the yearly limit by ' + dy(-b.remaining) + '.' : 'No ' + esc(p.name.toLowerCase()) + ' time left this year.') + '</div>' : '') +
+        '<div><button type="button" class="ghost" data-newpol="' + p.id + '">Request ' + esc(p.name) + '</button></div></div>';
+    });
+    others.forEach(function (p) {
+      h += '<div class="bal"><h3><span class="pol-swatch ' + polKey(p) + '"></span>' + esc(p.name) + '</h3><p class="req-only">Request and approve only. This policy has no yearly balance.</p>' +
+        '<div class="bal-tags"><span class="badge">' + (p.approvals ? p.approvals + ' approval required' : 'No approval needed') + '</span>' + (p.custom ? '<span class="badge">Custom hours</span>' : '') + '</div>' +
+        '<div><button type="button" class="ghost" data-newpol="' + p.id + '">Request ' + esc(p.name) + '</button></div></div>';
+    });
+    h += '</div>';
+  } else if (mineTab === 'requests') {
+    var mine = st.requests.filter(function (r) { return r.emp === st.me; }).sort(function (a, b) { return a.start < b.start ? 1 : -1; });
+    h += '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Policy</th><th>Dates</th><th>Duration</th><th>Reason</th><th>Status</th><th>Submitted</th><th></th></tr></thead><tbody>';
+    mine.forEach(function (r) {
+      var canC = (r.status === 'pending' || r.status === 'approved') && r.end >= todayStr();
+      h += '<tr><td><b>' + esc(pol(r.pol).name) + '</b></td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td><div class="wrap">' + esc(r.reason || '—') + (r.note ? '<div class="sub">Note: ' + esc(r.note) + '</div>' : '') + '</div></td><td>' + statusBadge(r.status) + (r.auto ? '<div class="sub">Auto-approved</div>' : '') + (r.override ? '<div class="sub">Added by ' + esc(emp(r.by).name) + ' (admin override)</div>' : '') + '</td><td class="sub">' + fStamp(r.submitted) + '</td><td class="acts">' + (canC ? '<button type="button" class="ghost sm" data-cancel="' + r.id + '">Cancel</button>' : '') + '</td></tr>';
+    });
+    if (!mine.length) h += '<tr><td colspan="7" class="sub">No requests yet.</td></tr>';
+    h += '</tbody></table></div></div>';
+  } else {
+    h += newReqForm();
+  }
+  $('sec-to-mine').innerHTML = h;
+  if (mineTab === 'new') bindNewReq();
+}
+var draftPol = null;
+/* ---- time helpers (custom hours = a start and end time) ---- */
+function tmin(t) { var a = String(t || '0:0').split(':'); return (+a[0]) * 60 + (+a[1] || 0); }
+function fT(t) { var m = tmin(t), h = Math.floor(m / 60), mi = m % 60; return (h % 12 || 12) + ':' + p2(mi) + ' ' + (h < 12 ? 'AM' : 'PM'); }
+function tlabel(r) { return fT(r.from) + ' – ' + fT(r.to); }
+function tcompact(r) {
+  var a = tmin(r.from), b = tmin(r.to);
+  function part(m, suf) { var h = Math.floor(m / 60), mi = m % 60; return (h % 12 || 12) + (mi ? ':' + p2(mi) : '') + (suf ? (h < 12 ? 'a' : 'p') : ''); }
+  var sameHalf = (a < 720) === (b <= 720);
+  return part(a, !sameHalf) + '–' + part(b, true);
+}
+function durHrs(from, to) { return Math.max(0, (tmin(to) - tmin(from)) / 60); }
+
+var draftPol = null;
+function newReqForm() {
+  var B = nextBizDay(addDays(todayStr(), 1));
+  var h = '<form class="card" id="reqform" autocomplete="off"><h2>New request</h2><div class="form-grid">' +
+    '<div class="field full"><label for="r-pol">Policy</label><select id="r-pol">' + st.policies.map(function (p) { return '<option value="' + p.id + '"' + (p.id === draftPol ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
+    '<div class="field"><label for="r-start">First day</label><input type="date" id="r-start" value="' + B + '"></div>' +
+    '<div class="field"><label for="r-end">Last day</label><input type="date" id="r-end" value="' + B + '"></div>' +
+    '<div class="field full"><label>Time</label><div class="radio-row"><label><input type="radio" name="r-mode" value="full" checked> Full day</label><label id="r-custom-wrap"><input type="radio" name="r-mode" value="custom"> Custom hours <span class="opt">(a start and end time)</span></label></div></div>' +
+    '<div class="field" id="r-from-wrap" hidden><label for="r-from">Out of office from</label><input type="time" id="r-from" step="900" value="13:00"></div>' +
+    '<div class="field" id="r-to-wrap" hidden><label for="r-to">Until</label><input type="time" id="r-to" step="900" value="15:00"></div>' +
+    '<div class="field full"><label for="r-reason">Reason <span class="opt">(optional)</span></label><textarea class="sm" id="r-reason" maxlength="1000" placeholder="Short note for your approver"></textarea></div>' +
+    '<div class="full"><div class="summary" id="r-sum"></div></div></div>' +
+    '<div id="r-err" class="error" role="alert" style="margin-top:10px"></div>' +
+    '<div class="row-actions"><button type="submit" class="primary" id="r-submit">Submit request</button><button type="button" class="ghost" data-go-tab="balances">Cancel</button></div></form>';
+  return h;
+}
+function readDraft() {
+  var p = pol($('r-pol').value), mode = document.querySelector('input[name=r-mode]:checked').value;
+  var from = $('r-from').value, to = $('r-to').value;
+  return { emp: st.me, pol: p.id, start: $('r-start').value, end: $('r-end').value, mode: mode, from: mode === 'custom' ? from : '', to: mode === 'custom' ? to : '', hrs: mode === 'custom' ? durHrs(from, to) : 0, reason: $('r-reason').value.trim() };
+}
+function canDecide(r) {
+  if (!isAdmin()) return false;
+  if (r.emp !== st.me || st.settings.selfApprove !== false) return true;
+  return adminCount() <= 1;
+}
+function ruleViolation(p, d, days) {
+  var notice = +p.notice || 0;
+  if (notice && d.start) {
+    var lead = Math.round((pd(d.start) - pd(todayStr())) / 864e5);
+    if (lead < notice) return p.name + ' needs ' + dy(notice) + ' notice (this starts in ' + dy(Math.max(lead, 0)) + ').';
+  }
+  if (+p.maxRun && days > +p.maxRun) return p.name + ' is limited to ' + dy(+p.maxRun) + ' per request.';
+  return '';
+}
+function bindNewReq() {
+  var upd = function () {
+    var p = pol($('r-pol').value);
+    $('r-custom-wrap').style.display = p.custom ? '' : 'none';
+    if (!p.custom) document.querySelector('input[name=r-mode][value=full]').checked = true;
+    var d = readDraft();
+    if (d.mode === 'custom') { $('r-end').value = $('r-start').value; d.end = d.start; $('r-end').closest('.field').hidden = true; } else { $('r-end').closest('.field').hidden = false; }
+    $('r-from-wrap').hidden = $('r-to-wrap').hidden = d.mode !== 'custom';
+    var sum = $('r-sum'); sum.className = 'summary';
+    if (!d.start || !d.end || d.end < d.start) { sum.textContent = 'Pick a first and last day.'; sum.classList.add('warn'); return; }
+    var n = workdaysFor(st.me, d.start, d.end).length, MH = schedOf(st.me).hours;
+    if (!n) { sum.textContent = 'None of those days are on your schedule (' + schedDaysLabel(st.me) + '). Days off and closed holidays are skipped.'; sum.classList.add('warn'); return; }
+    if (d.mode === 'custom' && (!d.from || !d.to || d.hrs <= 0)) { sum.textContent = 'The end time must be after the start time.'; sum.classList.add('warn'); return; }
+    if (d.mode === 'custom' && d.hrs > MH) { sum.textContent = 'A custom time can’t be longer than your full working day (' + num(MH) + ' hours).'; sum.classList.add('warn'); return; }
+    var days = n * (d.mode === 'custom' ? d.hrs : MH) / MH;
+    var line = n + ' scheduled day' + (n > 1 ? 's' : '') + (schedOf(st.me).custom ? ' (your schedule: ' + schedLabel(st.me) + ')' : '') + (d.mode === 'custom' ? ' · ' + tlabel(d) : '') + ' · ' + num(days * MH) + ' hours (' + dy(days) + ') · ' + (p.approvals ? 'needs ' + p.approvals + ' approval' : 'no approval needed');
+    if (hasLimit(p)) {
+      var b = balance(st.me, p.id), after = b.remaining - days;
+      line += ' · remaining after: ' + dy(after);
+      if (after < 0) { sum.classList.add('warn'); line += p.neg ? ' — over the yearly limit by ' + dy(-after) : ' — not enough left. This policy can’t go over its limit.'; }
+    }
+    var rv = ruleViolation(p, d, days);
+    if (rv) { sum.classList.add('warn'); line += ' — ' + rv; }
+    sum.textContent = line;
+  };
+  ['r-pol', 'r-start', 'r-end', 'r-from', 'r-to'].forEach(function (i) { $(i).addEventListener('input', upd); $(i).addEventListener('change', upd); });
+  Array.prototype.forEach.call(document.getElementsByName('r-mode'), function (r) { r.addEventListener('change', upd); });
+  upd();
+  $('reqform').addEventListener('submit', function (e) {
+    e.preventDefault(); var d = readDraft(), p = pol(d.pol), err = $('r-err');
+    if (!d.start || !d.end || d.end < d.start) { err.textContent = 'The last day must be on or after the first day.'; return; }
+    if (!workdaysFor(st.me, d.start, d.end).length) { err.textContent = 'None of those days are on your schedule (' + schedDaysLabel(st.me) + ').'; return; }
+    if (d.mode === 'custom' && (!d.from || !d.to || d.hrs <= 0)) { err.textContent = 'The end time must be after the start time.'; return; }
+    if (d.mode === 'custom' && d.hrs > schedOf(st.me).hours) { err.textContent = 'A custom time can’t be longer than your full working day (' + num(schedOf(st.me).hours) + ' hours).'; return; }
+    var clash = st.requests.filter(function (r) {
+      if (r.emp !== st.me || !(r.status === 'pending' || r.status === 'approved') || r.start > d.end || r.end < d.start) return false;
+      if (r.mode === 'custom' && d.mode === 'custom') return tmin(d.from) < tmin(r.to) && tmin(d.to) > tmin(r.from);
+      return true;
+    })[0];
+    var nDays = workdaysFor(st.me, d.start, d.end).length * (d.mode === 'custom' ? d.hrs : schedOf(st.me).hours) / schedOf(st.me).hours;
+    var rv2 = ruleViolation(p, d, nDays);
+    if (rv2 && !isAdmin()) { err.textContent = rv2.charAt(0).toUpperCase() + rv2.slice(1) + ' Ask an admin if you need an exception.'; return; }
+    if (hasLimit(p) && !p.neg && balance(st.me, p.id, d.start).remaining - nDays < 0 && !isAdmin()) { err.textContent = 'Not enough ' + p.name + ' left for this request. An admin can add a balance adjustment if needed.'; return; }
+    if (clash) { err.textContent = 'This overlaps your ' + pol(clash.pol).name + ' request for ' + fRange(clash.start, clash.end) + (clash.mode === 'custom' ? ' (' + tlabel(clash) + ')' : '') + '.'; return; }
+    var r = { id: uid(), emp: d.emp, pol: d.pol, start: d.start, end: d.end, mode: d.mode, from: d.from, to: d.to, hrs: d.hrs, reason: d.reason, status: p.approvals ? 'pending' : 'approved', submitted: new Date().toISOString(), by: null, at: p.approvals ? null : new Date().toISOString(), note: '', auto: !p.approvals };
+    st.requests.push(r); var n1 = notify('submitted', r); if (!p.approvals) notify('approved', r);
+    save(); mineTab = 'requests'; draftPol = null; render(); refreshNav();
+    toast((p.approvals ? 'Request sent for approval.' : 'Approved automatically.') + (n1 ? ' Email notification on its way.' : ''));
+  });
+}
+
+/* ---------- Calendar (v13: month grid, Time Off Manager style) ---------- */
+var calMonth = null, calQuery = '', calFiltersOpen = false, calHidePol = {}, calHideStat = {};
+function monthStart(s) { return s.slice(0, 8) + '01'; }
+function monthAdd(m, n) { var d = pd(m); d.setMonth(d.getMonth() + n, 1); return fd(d); }
+function monthDays(m) { var d = pd(m), out = [], n = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); for (var i = 0; i < n; i++) out.push(addDays(m, i)); return out; }
+function calLabel(r, span) {
+  var p = pol(r.pol) || { name: 'Time off' };
+  var full = r.mode === 'custom' ? p.name + ' ' + tcompact(r) : (polKey(p) === 'wfh' ? 'Work from home' : p.name);
+  if (span <= 2) return p.name.charAt(0).toUpperCase() + '.';
+  return full;
+}
+var CAL_ICO = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="1.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>';
+function rCalendar() {
+  var T = todayStr();
+  if (!calMonth) calMonth = monthStart(T);
+  var days = monthDays(calMonth), first = days[0], last = days[days.length - 1], dim = days.length;
+  var mo = pd(calMonth), hasFilter = Object.keys(calHidePol).some(function (k) { return calHidePol[k]; }) || Object.keys(calHideStat).some(function (k) { return calHideStat[k]; });
+  var h = '<div class="page-head"><div><h1>Team member’s time off</h1><p class="page-sub">Approved time off is a solid block; pending requests are lighter with a dashed edge. Hover a block for details.</p></div>' + (isAdmin() ? '<div class="head-actions"><button type="button" class="primary" data-add-for="1">+ Add time off for staff</button></div>' : '') + '</div>';
+  h += '<div class="card mcal-card">';
+  // toolbar
+  var opts = '';
+  for (var k = -12; k <= 12; k++) { var m = monthAdd(monthStart(T), k), md = pd(m); opts += '<option value="' + m + '"' + (m === calMonth ? ' selected' : '') + '>' + MON[md.getMonth()] + ' ' + md.getFullYear() + '</option>'; }
+  if (opts.indexOf('value="' + calMonth + '"') < 0) opts = '<option value="' + calMonth + '" selected>' + MON[mo.getMonth()] + ' ' + mo.getFullYear() + '</option>' + opts;
+  h += '<div class="mcal-toolbar"><div class="mcal-left"><button type="button" class="ghost sq" data-cal="today">Today</button>' +
+    '<button type="button" class="ghost sq icon" data-cal="prev" aria-label="Previous month">‹</button><button type="button" class="ghost sq icon" data-cal="next" aria-label="Next month">›</button>' +
+    '<select id="cal-month" class="mcal-month" aria-label="Month">' + opts + '</select></div>' +
+    '<div class="mcal-right"><input type="search" id="cal-search" class="mcal-search" placeholder="Search employees" autocomplete="off" value="' + esc(calQuery) + '">' +
+    '<button type="button" class="ghost sq is-on" aria-pressed="true" title="Month view">Month</button>' +
+    '<button type="button" class="ghost sq' + (calFiltersOpen || hasFilter ? ' is-on' : '') + '" id="cal-filter-btn" aria-expanded="' + calFiltersOpen + '">Filters' + (hasFilter ? ' •' : '') + '</button></div></div>';
+  if (calFiltersOpen) {
+    h += '<div class="mcal-filters"><div class="mcal-fgroup"><span class="mcal-flabel">Type</span>' + st.policies.map(function (p) {
+      return '<label class="check"><input type="checkbox" data-calpol="' + p.id + '"' + (calHidePol[p.id] ? '' : ' checked') + '> <span><span class="pol-swatch ' + polKey(p) + '"></span>' + esc(p.name) + '</span></label>';
+    }).join('') + '</div><div class="mcal-fgroup"><span class="mcal-flabel">Status</span>' + [['approved', 'Approved'], ['pending', 'Pending']].map(function (x) {
+      return '<label class="check"><input type="checkbox" data-calstat="' + x[0] + '"' + (calHideStat[x[0]] ? '' : ' checked') + '> <span>' + x[1] + '</span></label>';
+    }).join('') + '</div></div>';
+  }
+  // grid
+  h += '<div class="mcal-scroll"><table class="mcal" style="--dim:' + dim + '"><colgroup><col class="mcal-namecol">' + days.map(function () { return '<col>'; }).join('') + '</colgroup><thead><tr><th class="name">Team Members</th>';
+  days.forEach(function (s0) {
+    var d = pd(s0), hol = holAt(s0), cls = (isWE(s0) ? 'we ' : '') + (s0 === T ? 'today ' : '') + (hol && hol.closed ? 'hol-closed' : '');
+    var dot = hol ? '<span class="hol-dot ' + (isPtoa(hol) ? 'ptoa' : hol.closed ? 'closed' : 'open') + '"></span>' : '<span class="hol-dot none"></span>';
+    h += '<th class="' + cls + '"' + (hol ? ' data-tip="' + esc(holTipText(hol)) + '"' : '') + '><span class="dow">' + DOW[d.getDay()].toUpperCase() + '</span><span class="dnum">' + d.getDate() + '</span>' + dot + '</th>';
+  });
+  h += '</tr></thead><tbody>';
+  function dayCells(withIcons, empId) {
+    var c = '<div class="mcal-days">';
+    days.forEach(function (s0, idx) {
+      var hol = holAt(s0), off = empId ? !worksOn(empId, s0) : isWE(s0);
+      var cls = (isWE(s0) ? (off ? 'we ' : 'we-work ') : (off ? 'off ' : '')) + (s0 === T ? 'today ' : '') + (hol && hol.closed ? 'hol-closed' : hol ? 'hol-open' : '');
+      if (!hol && empId && off && !isWE(s0)) { c += '<div class="mcal-day ' + cls + '" data-tip="Not scheduled\n' + esc(emp(empId).name) + ' works ' + esc(schedDaysLabel(empId)) + '"></div>'; return; }
+      var firstDay = hol && (idx === 0 || holAt(days[idx - 1]) !== hol);
+      c += '<div class="mcal-day ' + cls + '"' + (hol ? ' data-tip="' + esc(holTipText(hol)) + '"' : '') + '>' + (withIcons && firstDay ? '<span class="hol-ico">' + CAL_ICO + '</span>' : '') + '</div>';
+    });
+    return c + '</div>';
+  }
+  function pos(i0, i1) { return 'left:calc(' + (i0 / dim * 100) + '% + 1px);width:calc(' + ((i1 - i0 + 1) / dim * 100) + '% - 2px)'; }
+  // holidays row (keeps holiday ranges)
+  var segs = [];
+  days.forEach(function (s0, idx) {
+    var hol = holAt(s0); if (!hol) return;
+    var prev = segs[segs.length - 1];
+    if (prev && prev.h.id === hol.id && prev.i1 === idx - 1) prev.i1 = idx; else segs.push({ h: hol, i0: idx, i1: idx });
+  });
+  if (false && segs.length) { // v17: holidays show as the date dot, member-cell icons, and column shading only
+    h += '<tr class="mcal-hol-row"><td class="name"><span class="mcal-hol-label">Holidays</span></td><td class="mcal-track" colspan="' + dim + '">' + dayCells(false) + '<div class="mcal-bars">';
+    segs.forEach(function (sg) {
+      var ho = sg.h, span = sg.i1 - sg.i0 + 1;
+      h += '<div class="mcal-bar hol ' + (isPtoa(ho) ? 'ptoa' : ho.closed ? 'closed' : 'open') + '" style="' + pos(sg.i0, sg.i1) + ';top:7px" data-tip="' + esc(holTipText(ho)) + '"><span class="mcal-bar-label">' + esc(span <= 2 ? ho.name.charAt(0) + '.' : ho.name) + '</span></div>';
+    });
+    h += '</div></td></tr>';
+  }
+  st.staff.forEach(function (e) {
+    var reqs = st.requests.filter(function (r) {
+      return r.emp === e.id && (r.status === 'approved' || r.status === 'pending') && !calHidePol[r.pol] && !calHideStat[r.status] && r.start <= last && r.end >= first;
+    }).sort(function (a, b) { return a.start < b.start ? -1 : a.start > b.start ? 1 : 0; });
+    var lanes = [];
+    reqs.forEach(function (r) {
+      for (var li = 0; li < lanes.length; li++) { if (lanes[li].every(function (o) { return o.end < r.start || o.start > r.end; })) { lanes[li].push(r); return; } }
+      lanes.push([r]);
+    });
+    var rowH = Math.max(40, 8 + Math.max(lanes.length, 1) * 30);
+    var hidden = calQuery && e.name.toLowerCase().indexOf(calQuery.toLowerCase()) < 0;
+    h += '<tr class="mcal-row" data-name="' + esc(e.name.toLowerCase()) + '" style="height:' + rowH + 'px"' + (hidden ? ' hidden' : '') + '><td class="name">' + whoHtml(e) + (schedOf(e.id).custom ? '<span class="mcal-sched">' + esc(schedDaysLabel(e.id)) + '</span>' : '') + '</td><td class="mcal-track" colspan="' + dim + '">' + dayCells(true, e.id) + '<div class="mcal-bars">';
+    lanes.forEach(function (lane, li) {
+      lane.forEach(function (r) {
+        var p = pol(r.pol), kk = polKey(p);
+        var vs = r.start < first ? first : r.start, ve = r.end > last ? last : r.end;
+        var i0 = days.indexOf(vs), i1 = days.indexOf(ve); if (i0 < 0 || i1 < 0) return;
+        var top = Math.round((rowH - (lanes.length * 30 - 6)) / 2) + li * 30;
+        h += '<div class="mcal-bar ' + kk + ' ' + r.status + (r.start < first ? ' cont-l' : '') + (r.end > last ? ' cont-r' : '') + '" style="' + pos(i0, i1) + ';top:' + top + 'px" data-tip="' + esc(barTipText(e, r)) + '" tabindex="0"><span class="mcal-bar-label">' + esc(calLabel(r, i1 - i0 + 1)) + '</span></div>';
+      });
+    });
+    h += '</div></td></tr>';
+  });
+  h += '<tr class="mcal-empty" hidden><td colspan="' + (dim + 1) + '">No team members match “<span id="cal-q"></span>”.</td></tr>';
+  h += '</tbody></table></div>';
+  h += '<div class="legend mcal-legend">' +
+    '<span><span class="lg vac"></span> Vacation</span><span><span class="lg sick"></span> Sick Day</span><span><span class="lg wfh"></span> Work From Home</span><span><span class="lg comp"></span> Comp Time</span>' +
+    '<span><span class="lg vac pending"></span> Pending</span><span><span class="hol-dot closed"></span> Holiday, office closed</span><span><span class="hol-dot ptoa"></span> PTOA, paid full 8-hour day</span><span><span class="hol-dot open"></span> Holiday, workday</span>' +
+    '<span><span class="lg today"></span> Today</span><span><span class="lg we"></span> Weekend</span><span><span class="lg off"></span> Not scheduled (custom schedule)</span></div>';
+  h += '</div>';
+  h += availCard();
+  $('sec-to-calendar').innerHTML = h;
+  bindCalTips($('sec-to-calendar'));
+  applyCalSearch();
+}
+function applyCalSearch() {
+  var q = calQuery.trim().toLowerCase(), shown = 0;
+  document.querySelectorAll('#sec-to-calendar .mcal-row').forEach(function (tr) { var on = !q || tr.getAttribute('data-name').indexOf(q) >= 0; tr.hidden = !on; if (on) shown++; });
+  var em = document.querySelector('#sec-to-calendar .mcal-empty'); if (em) { em.hidden = shown > 0; if ($('cal-q')) $('cal-q').textContent = calQuery; }
+}
+
+/* ---------- Outlook subscription (.ics) ---------- */
+function feedToken() { return (st.settings && st.settings.feedToken) || ''; }
+function feedUrl() { if (!SYNC.cfg || !feedToken()) return ''; return SYNC.cfg.u + '?feed=timeoff.ics&token=' + encodeURIComponent(feedToken()); }
+function icsCard() {
+  return '<div class="card" id="ics-card"><div class="card-head"><h2>Subscribe in Outlook (.ics)</h2><span class="badge">Read-only feed</span></div>' +
+    '<p class="muted" style="margin:0 0 10px">Staff can see approved time off and office holidays in their own Outlook calendar.</p>' +
+    '<div class="inline-form" style="margin-top:0;padding-top:0;border-top:0"><div class="field"><label for="ics-url">Calendar link</label><input type="text" id="ics-url" readonly value="' + esc(feedUrl() || (SYNC.loaded ? 'Not available: Google storage is not connected' : 'Loading…')) + '"></div><button type="button" class="primary" data-ics="copy">Copy calendar link</button><button type="button" class="ghost" data-ics="download">Download .ics</button></div>' +
+    '<ol class="steps"><li>In Outlook, choose <b>Add calendar</b> › <b>Subscribe from web</b>.</li><li>Paste the calendar link and click <b>Import</b>.</li><li>Name it “Callahan Office Time Off” and save. Outlook refreshes it on its own every few hours.</li></ol>' +
+    '<p class="muted small-note" style="margin:8px 0 0">Includes approved time off (custom hours show as timed events) and office holidays (closed days, PTOA days, workday holidays, and multi-day holidays as one all-day event). Pending, rejected, and cancelled requests are not included. Anyone with this link can see the office calendar, so share it only with staff.</p>' +
+
+    '</div>';
+}
+function icsEsc(s) { return String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n'); }
+function icsFold(line) { var out = [], b = line; while (b.length > 73) { out.push(b.slice(0, 73)); b = ' ' + b.slice(73); } out.push(b); return out.join('\r\n'); }
+function icsD(s) { return s.replace(/-/g, ''); }
+function icsT(s, t) { var m = tmin(t); return icsD(s) + 'T' + p2(Math.floor(m / 60)) + p2(m % 60) + '00'; }
+function buildICS() {
+  var L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Callahan Office//Office Time Off//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Callahan Office Time Off', 'X-WR-TIMEZONE:America/Chicago', 'REFRESH-INTERVAL;VALUE=DURATION:PT4H', 'X-PUBLISHED-TTL:PT4H',
+    'BEGIN:VTIMEZONE', 'TZID:America/Chicago', 'BEGIN:STANDARD', 'DTSTART:19701101T020000', 'RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU', 'TZOFFSETFROM:-0500', 'TZOFFSETTO:-0600', 'TZNAME:CST', 'END:STANDARD', 'BEGIN:DAYLIGHT', 'DTSTART:19700308T020000', 'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU', 'TZOFFSETFROM:-0600', 'TZOFFSETTO:-0500', 'TZNAME:CDT', 'END:DAYLIGHT', 'END:VTIMEZONE'];
+  var stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  var n = 0;
+  st.requests.filter(function (r) { return r.status === 'approved'; }).sort(function (a, b) { return a.start < b.start ? -1 : 1; }).forEach(function (r) {
+    var name = emp(r.emp).name, p = pol(r.pol).name;
+    if (r.mode === 'custom') {
+      workdaysFor(r.emp, r.start, r.end).forEach(function (s) {
+        L.push('BEGIN:VEVENT', 'UID:' + r.id + '-' + icsD(s) + '@timeoff.callahan-office', 'DTSTAMP:' + stamp, 'DTSTART;TZID=America/Chicago:' + icsT(s, r.from), 'DTEND;TZID=America/Chicago:' + icsT(s, r.to), 'SUMMARY:' + icsEsc(name + ' – ' + p + ' (' + tlabel(r) + ')'), 'DESCRIPTION:' + icsEsc(p + ' · ' + tlabel(r) + ' · ' + num(r.hrs) + ' hrs'), 'CATEGORIES:Time Off', 'TRANSP:TRANSPARENT', 'END:VEVENT'); n++;
+      });
+    } else {
+      L.push('BEGIN:VEVENT', 'UID:' + r.id + '@timeoff.callahan-office', 'DTSTAMP:' + stamp, 'DTSTART;VALUE=DATE:' + icsD(r.start), 'DTEND;VALUE=DATE:' + icsD(addDays(r.end, 1)), 'SUMMARY:' + icsEsc(name + ' – ' + p), 'DESCRIPTION:' + icsEsc(p + ' · full day'), 'CATEGORIES:Time Off', 'TRANSP:TRANSPARENT', 'END:VEVENT'); n++;
+    }
+  });
+  (st.holidays || []).slice().sort(function (a, b) { return holStart(a) < holStart(b) ? -1 : 1; }).forEach(function (x) {
+    var a = holStart(x), b = holEnd(x);
+    L.push('BEGIN:VEVENT', 'UID:holiday-' + String(x.id).replace(/[^A-Za-z0-9-]/g, '') + '@timeoff.callahan-office', 'DTSTAMP:' + stamp, 'DTSTART;VALUE=DATE:' + icsD(a), 'DTEND;VALUE=DATE:' + icsD(addDays(b, 1)), 'SUMMARY:' + icsEsc((isPtoa(x) ? 'PTOA: ' : x.closed ? 'Office closed: ' : 'Holiday (workday): ') + x.name), 'DESCRIPTION:' + icsEsc((isPtoa(x) ? 'PTOA day: office closed, paid a full 8-hour day.' : x.closed ? 'Office closed (day off).' : 'Holiday: the office is open, this is a workday.') + (a !== b ? ' ' + holDateLabel(x) + '.' : '')), 'CATEGORIES:' + (isPtoa(x) ? 'PTOA' : x.closed ? 'Office Closed' : 'Holiday, Workday'), 'TRANSP:TRANSPARENT', 'END:VEVENT');
+  });
+  L.push('END:VCALENDAR');
+  return L.map(icsFold).join('\r\n') + '\r\n';
+}
+function downloadICS() {
+  var txt = buildICS(), blob = new Blob([txt], { type: 'text/calendar;charset=utf-8' });
+  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'callahan-office-timeoff.ics';
+  document.body.appendChild(a); a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  var ev = (txt.match(/BEGIN:VEVENT/g) || []).length;
+  toast('Downloaded callahan-office-timeoff.ics (' + ev + ' events).');
+}
+function copyFeed() {
+  var done = function () { toast('Copied calendar link.'); };
+  var url = feedUrl();
+  if (!url) return toast('The calendar link isn’t available yet.');
+  try { if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(url).then(done, function () { legacyCopy(url); done(); }); return; } } catch (e) {}
+  legacyCopy(url); done();
+}
+function legacyCopy(v) {
+  var ta = document.createElement('textarea'); ta.value = v; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); } catch (e) {} ta.remove();
+}
+
+/* ---------- Approvals ---------- */
+function rApprovals() {
+  var pend = st.requests.filter(function (r) { return r.status === 'pending'; }).sort(function (a, b) { return a.start < b.start ? -1 : 1; });
+  var hist = st.requests.filter(function (r) { return r.status !== 'pending' && (histPol === 'all' || r.pol === histPol) && (histStat === 'all' || r.status === histStat) && (histEmp === 'all' || r.emp === histEmp); }).sort(function (a, b) { return a.start < b.start ? 1 : -1; });
+  var h = '<div class="page-head"><div><h1>Approvals</h1><p class="page-sub">Requests waiting on you, and everything decided so far.</p></div><div class="head-actions"><button type="button" class="ghost" data-go-settab="notif">Email settings</button><button type="button" class="primary" data-add-for="1">+ Add time off for staff</button></div></div>';
+  h += '<div class="card-head" style="margin-bottom:0"><h2>Pending (' + pend.length + ')</h2></div><div class="list">';
+  if (!pend.length) h += '<div class="empty"><strong>All caught up</strong>No requests are waiting for approval.</div>';
+  pend.forEach(function (r) {
+    var p0 = pol(r.pol), limited = hasLimit(p0), b = limited ? balance(r.emp, r.pol, r.start) : null, over = limited ? (b.remaining - daysOf(r)) : 0;
+    h += '<div class="pend-card"><div class="pend-main"><h3>' + whoHtml(emp(r.emp)) + ' <span class="badge">' + esc(p0.name) + '</span></h3><div><b>' + fRange(r.start, r.end) + '</b>' + (r.mode === 'custom' ? ' · ' + tlabel(r) + (r.start !== r.end ? ' each day' : '') : '') + ' · ' + durText(r) + '</div>' +
+      (r.reason ? '<div>“' + esc(r.reason) + '”</div>' : '') + '<div class="ann-meta">Submitted ' + fStamp(r.submitted) + (limited ? ' · remaining now ' + dy(b.remaining) + ', after approval ' + dy(over) : '') + '</div>' +
+      (limited && over < 0 ? '<div class="need">Over the yearly limit by ' + dy(-over) + ' if approved.</div>' : '') + '</div>' +
+      (canDecide(r) ? '<div class="e-btns"><button type="button" class="primary" data-decide="approve" data-id="' + r.id + '">Approve</button><button type="button" class="danger" data-decide="reject" data-id="' + r.id + '">Reject</button></div>' : '<div class="e-btns"><span class="sub">Another admin needs to approve your own request.</span></div>') + '</div>';
+  });
+  h += '</div>';
+  h += '<div class="card"><div class="card-head"><h2>History</h2></div><div class="filters">' +
+    '<div class="field"><label for="to-f-pol">Policy</label><select id="to-f-pol"><option value="all">All policies</option>' + st.policies.map(function (p) { return '<option value="' + p.id + '"' + (histPol === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
+    '<div class="field"><label for="to-f-stat">Status</label><select id="to-f-stat">' + [['all', 'All statuses'], ['approved', 'Approved'], ['rejected', 'Rejected'], ['cancelled', 'Cancelled']].map(function (s) { return '<option value="' + s[0] + '"' + (histStat === s[0] ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></div>' +
+    '<div class="field"><label for="to-f-emp">Employee</label><select id="to-f-emp"><option value="all">Everyone</option>' + st.staff.map(function (e) { return '<option value="' + e.id + '"' + (histEmp === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>'; }).join('') + '</select></div></div>' +
+    '<div class="tbl-wrap" style="margin-top:12px"><table class="tbl"><thead><tr><th>Employee</th><th>Policy</th><th>Dates</th><th>Duration</th><th>Reason</th><th>Status</th><th>Decided</th><th>Approver note</th></tr></thead><tbody>';
+  hist.forEach(function (r) {
+    h += '<tr><td>' + whoHtml(emp(r.emp), 'who-sm') + '</td><td>' + esc(pol(r.pol).name) + '</td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td>' + tipCell(r.reason) + '</td><td>' + statusBadge(r.status) + (r.override ? ' <span class="badge ovr">Admin override</span>' : '') + '</td><td class="sub">' + (r.override ? 'Added by ' + esc(emp(r.by).name) + ' (override)<br>' + fStamp(r.at) : r.auto && r.status !== 'cancelled' ? 'Auto-approved' : (r.by ? esc(emp(r.by).name) + '<br>' : '') + (r.at ? fStamp(r.at) : '')) + '</td><td>' + tipCell(r.note) + '</td></tr>';
+  });
+  if (!hist.length) h += '<tr><td colspan="8" class="sub">No requests match these filters.</td></tr>';
+  h += '</tbody></table></div></div>';
+  $('sec-to-approvals').innerHTML = h;
+}
+/* ---------- v19: History cleanup ---------- */
+var hc = { preset: 'm12', from: '', to: '', emp: 'all', pol: 'all' };
+function addMonthsStr(s, n) { var d = pd(s); var day = d.getDate(); d.setDate(1); d.setMonth(d.getMonth() + n); var last = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate(); d.setDate(Math.min(day, last)); return fd(d); }
+function hcRange() {
+  var T = todayStr();
+  if (hc.preset === 'custom') return { from: hc.from, to: hc.to };
+  var n = { m3: 3, m6: 6, m12: 12 }[hc.preset] || 12;
+  return { from: '', to: addMonthsStr(T, -n) };
+}
+function hcEligible(r) { // never pending, never approved time off that hasn't ended yet
+  if (r.status === 'pending') return false;
+  if (r.status === 'approved' && r.end >= todayStr()) return false;
+  return true;
+}
+function hcMatches() {
+  var rg = hcRange(); if (!rg.to || (rg.from && rg.from > rg.to)) return { reqs: [], logs: [], rg: rg };
+  var reqs = st.requests.filter(function (r) {
+    return hcEligible(r) && r.end <= rg.to && (!rg.from || r.end >= rg.from) && (hc.emp === 'all' || r.emp === hc.emp) && (hc.pol === 'all' || r.pol === hc.pol);
+  });
+  var logs = (hc.emp === 'all' && hc.pol === 'all') ? st.nlog.filter(function (l) { var d = fd(new Date(l.at)); return d <= rg.to && (!rg.from || d >= rg.from); }) : [];
+  return { reqs: reqs, logs: logs, rg: rg };
+}
+function hcRangeText(rg) { // phrase used after "requests"
+  if (!rg.from) return 'dated on or before ' + fShort(rg.to) + ', ' + pd(rg.to).getFullYear();
+  return 'from ' + fShort(rg.from) + (pd(rg.from).getFullYear() !== pd(rg.to).getFullYear() ? ', ' + pd(rg.from).getFullYear() : '') + ' – ' + fShort(rg.to) + ', ' + pd(rg.to).getFullYear();
+}
+function hcCard() {
+  var lc = st.settings.lastClean;
+  var h = '<div class="card hc-card"><div class="card-head"><h2>History cleanup</h2></div>' +
+    '<p class="muted" style="margin:0 0 10px">Delete old time off history so the list doesn’t grow forever. Pick how far back to keep. Pending requests and approved time off that hasn’t happened yet are never deleted.</p>' +
+    '<div class="hc-presets">' + [['m3', 'Older than 3 months'], ['m6', 'Older than 6 months'], ['m12', 'Older than 1 year'], ['custom', 'Custom range']].map(function (p) { return '<button type="button" class="chip' + (hc.preset === p[0] ? ' is-active' : '') + '" data-hc-preset="' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div>' +
+    '<div class="hc-grid">' +
+      '<div class="field"><label for="hc-from">From <span class="opt">(blank = from the beginning)</span></label><input type="date" id="hc-from" value="' + (hc.preset === 'custom' ? hc.from : '') + '"' + (hc.preset === 'custom' ? '' : ' disabled') + '></div>' +
+      '<div class="field"><label for="hc-to">To</label><input type="date" id="hc-to" value="' + (hc.preset === 'custom' ? hc.to : hcRange().to) + '"' + (hc.preset === 'custom' ? '' : ' disabled') + '></div>' +
+      '<div class="field"><label for="hc-emp">Person</label><select id="hc-emp"><option value="all">Everyone</option>' + st.staff.map(function (e) { return '<option value="' + e.id + '"' + (hc.emp === e.id ? ' selected' : '') + '>' + esc(e.name) + '</option>'; }).join('') + '</select></div>' +
+      '<div class="field"><label for="hc-pol">Policy</label><select id="hc-pol"><option value="all">All policies</option>' + st.policies.map(function (p) { return '<option value="' + p.id + '"' + (hc.pol === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
+    '</div>' +
+    '<div class="hc-preview" id="hc-preview"></div>' +
+    '<p class="muted small-note">Uses the time off dates (the last day of each request). Deletes approved time off that has ended, rejected and cancelled requests, and their decisions and notes. Deleting history from the current or last year does <b>not</b> give days back: days already used still count toward balances and carryover. Only history from closed prior years stops counting.</p>' +
+    '<div class="row-actions"><button type="button" class="danger" id="hc-run">Delete history…</button></div>' +
+    '<p class="hc-last" id="hc-last">' + (lc ? 'Last cleaned: ' + ctStamp(lc.at) + ' by ' + esc(lc.byName || emp(lc.by).name) + ' · ' + lc.count + ' request' + (lc.count === 1 ? '' : 's') + (lc.logs ? ' and ' + lc.logs + ' email' + (lc.logs === 1 ? '' : 's') : '') + ' (' + esc(lc.range) + ')' : 'Never cleaned.') + '</p></div>';
+  return h;
+}
+function hcPreview() {
+  var box = $('hc-preview'); if (!box) return;
+  var m = hcMatches(), rg = m.rg;
+  if (hc.preset !== 'custom' && $('hc-to')) $('hc-to').value = rg.to;
+  if (!rg.to) { box.className = 'hc-preview warn'; box.textContent = 'Pick an end date.'; $('hc-run').disabled = true; return; }
+  if (rg.from && rg.from > rg.to) { box.className = 'hc-preview warn'; box.textContent = 'The From date must be on or before the To date.'; $('hc-run').disabled = true; return; }
+  var who = (hc.emp !== 'all' ? ' for ' + emp(hc.emp).name : '') + (hc.pol !== 'all' ? ' (' + pol(hc.pol).name + ')' : '');
+  box.className = 'hc-preview' + (m.reqs.length ? ' has' : '');
+  box.textContent = m.reqs.length || m.logs.length
+    ? 'This will delete ' + m.reqs.length + ' request' + (m.reqs.length === 1 ? '' : 's') + who + ' ' + hcRangeText(rg) + (m.logs.length ? ', plus ' + m.logs.length + ' outbox email' + (m.logs.length === 1 ? '' : 's') : '') + '.'
+    : 'Nothing to delete' + who + ' ' + hcRangeText(rg) + '.';
+  $('hc-run').disabled = !(m.reqs.length || m.logs.length);
+}
+function hcRun() {
+  if (!isAdmin()) return;
+  var m = hcMatches(); if (!m.reqs.length && !m.logs.length) return;
+  var txt = hcRangeText(m.rg);
+  modal('Delete time off history?',
+    '<p class="muted">This permanently deletes <b>' + m.reqs.length + ' request' + (m.reqs.length === 1 ? '' : 's') + '</b>' + (m.logs.length ? ' and <b>' + m.logs.length + ' outbox email' + (m.logs.length === 1 ? '' : 's') + '</b>' : '') + ' ' + esc(txt) + '. This cannot be undone.</p>' +
+    '<p class="muted small-note">Balances stay the same. Days already used this year still count.</p>' +
+    '<div class="field"><label for="hc-confirm">Type DELETE to confirm</label><input type="text" id="hc-confirm" autocomplete="off" spellcheck="false"></div>',
+    'Delete history', function () {
+      if ($('hc-confirm').value.trim() !== 'DELETE') return 'Type DELETE (all caps) to confirm.';
+      var keepFrom = period(addDays(period(todayStr()).start, -1)).start; // current + previous policy year keep counting
+      st.usedArchive = st.usedArchive || [];
+      var ids = {};
+      m.reqs.forEach(function (r) {
+        ids[r.id] = 1;
+        if (r.status === 'approved' && r.start >= keepFrom) st.usedArchive.push({ emp: r.emp, pol: r.pol, date: r.start, days: daysOf(r) });
+      });
+      st.requests = st.requests.filter(function (r) { return !ids[r.id]; });
+      var drop = m.logs; st.nlog = st.nlog.filter(function (l) { return drop.indexOf(l) < 0; });
+      st.settings.lastClean = { at: new Date().toISOString(), by: st.me, byName: emp(st.me).name, count: m.reqs.length, logs: m.logs.length, range: txt };
+      save(); render(); refreshNav();
+      toast('Deleted ' + m.reqs.length + ' request' + (m.reqs.length === 1 ? '' : 's') + ' from history.');
+    }, { danger: true, small: true, init: function () { setTimeout(function () { $('hc-confirm').focus(); }, 0); } });
+}
+function overrideDialog() {
+  if (!isAdmin()) return;
+  var T = todayStr();
+  modal('Add time off for staff',
+    '<p class="ovr-flag"><span class="badge ovr">Admin override</span> Approved right away. Skips notice, limits and approval. It still counts against the person’s balance.</p>' +
+    '<div class="form-grid"><div class="field"><label for="o-emp">Staff member</label><select id="o-emp">' + st.staff.map(function (e) { return '<option value="' + e.id + '"' + (e.id !== st.me && !e.__picked ? '' : '') + '>' + esc(e.name) + '</option>'; }).join('') + '</select></div>' +
+    '<div class="field"><label for="o-pol">Policy</label><select id="o-pol">' + st.policies.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('') + '</select></div></div>' +
+    '<div class="field"><label>Time</label><div class="seg"><label class="check"><input type="radio" name="o-mode" value="full" checked> <span>Full days</span></label><label class="check"><input type="radio" name="o-mode" value="custom"> <span>Custom hours (one day)</span></label></div></div>' +
+    '<div class="form-grid"><div class="field"><label for="o-start">First day</label><input type="date" id="o-start" value="' + T + '"></div><div class="field" id="o-end-wrap"><label for="o-end">Last day</label><input type="date" id="o-end" value="' + T + '"></div></div>' +
+    '<div class="form-grid" id="o-times" hidden><div class="field"><label for="o-from">Out from</label><input type="time" id="o-from" step="900" value="13:00"></div><div class="field"><label for="o-to">Back at</label><input type="time" id="o-to" step="900" value="17:00"></div></div>' +
+    '<div class="field"><label for="o-reason">Reason / note <span class="opt">(optional)</span></label><textarea class="sm" id="o-reason" maxlength="1000"></textarea></div>' +
+    '<div class="summary" id="o-sum"></div>',
+    'Add and approve', function () {
+      var emp_ = $('o-emp').value, p = pol($('o-pol').value), mode = document.querySelector('input[name=o-mode]:checked').value;
+      var a = $('o-start').value, b = mode === 'custom' ? a : $('o-end').value, from = $('o-from').value, to = $('o-to').value;
+      if (!a || !b || b < a) return 'The last day must be on or after the first day.';
+      if (!workdaysFor(emp_, a, b).length) return 'None of those days are on ' + emp(emp_).name + '’s schedule (' + schedDaysLabel(emp_) + ').';
+      if (mode === 'custom' && !(tmin(to) > tmin(from))) return 'The end time must be after the start time.';
+      var clash = st.requests.filter(function (r) { return r.emp === emp_ && (r.status === 'approved' || r.status === 'pending') && r.start <= b && r.end >= a && !(r.mode === 'custom' && mode === 'custom' && !(tmin(from) < tmin(r.to) && tmin(to) > tmin(r.from))); })[0];
+      if (clash) return 'This overlaps ' + emp(emp_).name + '’s ' + pol(clash.pol).name + ' (' + fRange(clash.start, clash.end) + ', ' + clash.status + ').';
+      var now = new Date().toISOString();
+      var r = { id: uid(), emp: emp_, pol: p.id, start: a, end: b, mode: mode, from: mode === 'custom' ? from : '', to: mode === 'custom' ? to : '', hrs: mode === 'custom' ? (tmin(to) - tmin(from)) / 60 : 0,
+        reason: $('o-reason').value.trim(), status: 'approved', submitted: now, by: st.me, at: now, note: '', auto: false, override: true };
+      st.requests.push(r);
+      var n = notify('approved', r); save(); render(); refreshNav();
+      toast('Added and approved for ' + emp(emp_).name + ' (admin override).' + (n ? ' ' + emp(emp_).name + ' will get an email.' : ''));
+    }, { init: function () {
+      var upd = function () {
+        var mode = document.querySelector('input[name=o-mode]:checked').value, emp_ = $('o-emp').value, p = pol($('o-pol').value);
+        $('o-times').hidden = mode !== 'custom'; $('o-end-wrap').hidden = mode === 'custom';
+        var a = $('o-start').value, b = mode === 'custom' ? a : $('o-end').value, sum = $('o-sum');
+        if (!a || !b || b < a) { sum.textContent = 'Pick a first and last day.'; return; }
+        var n = workdaysFor(emp_, a, b).length, H_ = schedOf(emp_).hours, hrs = mode === 'custom' ? Math.max(0, (tmin($('o-to').value) - tmin($('o-from').value)) / 60) : H_;
+        var days = n * hrs / H_, line = n + ' scheduled day' + (n === 1 ? '' : 's') + ' for ' + emp(emp_).name + ' · ' + dy(days);
+        if (hasLimit(p)) { var bl = balance(emp_, p.id, a); line += ' · ' + p.name + ' left after: ' + dy(bl.remaining - days) + (bl.remaining - days < 0 ? ' (over the limit, allowed by override)' : ''); }
+        sum.textContent = line;
+      };
+      ['o-emp', 'o-pol', 'o-start', 'o-end', 'o-from', 'o-to'].forEach(function (i) { $(i).addEventListener('input', upd); $(i).addEventListener('change', upd); });
+      Array.prototype.forEach.call(document.getElementsByName('o-mode'), function (x) { x.addEventListener('change', upd); });
+      upd();
+    } });
+}
+function decide(id, kind) {
+  var r = st.requests.filter(function (x) { return x.id === id; })[0]; if (!r) return;
+  var approve = kind === 'approve';
+  modal(approve ? 'Approve request' : 'Reject request',
+    '<p class="muted"><b>' + esc(emp(r.emp).name) + '</b> · ' + esc(pol(r.pol).name) + ' · ' + fRange(r.start, r.end) + ' · ' + durPlain(r) + '</p>' +
+    '<div class="field"><label for="d-note">Note to ' + esc(emp(r.emp).name) + ' <span class="opt">(optional)</span></label><textarea class="sm" id="d-note" maxlength="2000" style="overflow-wrap:anywhere" placeholder="' + (approve ? 'e.g. Enjoy!' : 'e.g. Need coverage that day') + '"></textarea></div>',
+    approve ? 'Approve' : 'Reject', function () {
+      r.status = approve ? 'approved' : 'rejected'; r.by = st.me; r.at = new Date().toISOString(); r.note = $('d-note').value.trim();
+      var n = notify(approve ? 'approved' : 'rejected', r); save(); render(); refreshNav();
+      toast((approve ? 'Approved.' : 'Rejected.') + (n ? ' ' + emp(r.emp).name + ' will get an email.' : ''));
+    }, { danger: !approve, small: true });
+}
+
+/* ---------- Settings ---------- */
+function rTOSettings() { rTOSettingsBody(); if (setTab === 'notif') loadEmailLog(false); }
+function rTOSettingsBody() {
+  var h = '<div class="page-head"><div><h1>Time Off Settings</h1><p class="page-sub">Administrator only.</p></div></div><div class="tabs">' +
+    [['general', 'Team'], ['timeoff', 'Time Off'], ['notif', 'Notifications']].map(function (t) { return '<button type="button" class="chip' + (setTab === t[0] ? ' is-active' : '') + '" data-settab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>';
+  if (setTab === 'feed') setTab = 'timeoff';
+  if (setTab === 'general') h += setGeneral(); else if (setTab === 'timeoff') h += setTimeOff(); else h += setNotif();
+  h += '<p class="muted small-note" style="margin:14px 0 0">“Subscribe in Outlook (.ics)” is on the <button type="button" class="text-act" data-go="settings">Settings</button> page, where everyone on the staff can copy the calendar link.</p>';
+  $('sec-to-settings').innerHTML = h;
+  if (setTab === 'notif') renderEmailPreview();
+  if (setTab === 'timeoff') hcPreview();
+}
+function setGeneral() {
+  var h = '<div class="card"><div class="card-head"><h2>Team</h2><span class="badge">From the Trello board</span></div><p class="muted" style="margin:0 0 6px">Everyone on the board can request time off. New board members show up here on their own, and people who leave the board drop off. Administrators approve requests, change these settings, post announcements, and manage documents. Set a work schedule for anyone who does not work Monday – Friday.</p>';
+  st.staff.forEach(function (e) {
+    var adm = isAdminMember(e), own = isOwner(e), sc = schedOf(e.id);
+    h += '<div class="set-row team-row"><div class="team-who">' + whoHtml(e) + '<p>' + esc(e.title || 'Staff') + (own ? ' · office owner, always an administrator' : '') + '</p></div>' +
+      '<div class="team-sched"><span class="team-k">Schedule</span><span class="team-v">' + esc(schedLabel(e.id)) + (sc.custom ? ' <span class="badge">Custom</span>' : '') + '</span><button type="button" class="text-act" data-sched="' + e.id + '">' + ICO_EDIT + '<span>Edit schedule</span></button></div>' +
+      '<div class="team-role"><span class="team-k">' + (adm ? 'Administrator' : 'Employee') + '</span><input type="checkbox" class="switch" data-admin="' + e.id + '"' + (adm ? ' checked' : '') + (own ? ' disabled' : '') + ' aria-label="Administrator: ' + esc(e.name) + '"></div></div>';
+  });
+  h += '</div>';
+  return h;
+}
+function schedDialog(id) {
+  var e = emp(id), raw = (st.schedules || {})[id] || {}, sc = schedOf(id);
+  modal('Work schedule · ' + e.name,
+    '<p class="muted">Pick the days ' + esc(e.name) + ' normally works. Days off are shaded on the calendar, are skipped when counting time off, and show as “Not scheduled” in availability.</p>' +
+    '<div class="field"><label>Work days</label><div class="day-picks">' + [1, 2, 3, 4, 5, 6, 0].map(function (d) {
+      return '<label class="day-pick"><input type="checkbox" data-wd="' + d + '"' + (sc.days.indexOf(d) >= 0 ? ' checked' : '') + '><span>' + WD[d] + '</span></label>';
+    }).join('') + '</div></div>' +
+    '<div class="field"><label for="sc-hrs">Hours per day <span class="opt">(optional — blank uses the office default of ' + num(H()) + ')</span></label><input type="number" id="sc-hrs" min="1" max="24" step="0.5" value="' + (+raw.hours > 0 ? raw.hours : '') + '" placeholder="' + num(H()) + '"></div>' +
+    '<button type="button" class="text-act" id="sc-default">Reset to Monday – Friday, office hours</button>',
+    'Save schedule', function (dlg) {
+      var days = [].slice.call(dlg.querySelectorAll('[data-wd]')).filter(function (x) { return x.checked; }).map(function (x) { return +x.getAttribute('data-wd'); }).sort();
+      if (!days.length) return 'Pick at least one work day.';
+      var hv = $('sc-hrs').value.trim(), hrs = hv === '' ? null : parseFloat(hv);
+      if (hrs != null && (isNaN(hrs) || hrs <= 0 || hrs > 24)) return 'Enter hours between 1 and 24, or leave it blank.';
+      st.schedules = st.schedules || {};
+      if (days.join(',') === '1,2,3,4,5' && hrs == null) delete st.schedules[id]; else st.schedules[id] = { days: days, hours: hrs };
+      save(); render(); toast('Schedule saved for ' + e.name + '.');
+    }, { init: function (dlg) {
+      $('sc-default').addEventListener('click', function () { dlg.querySelectorAll('[data-wd]').forEach(function (x) { var d = +x.getAttribute('data-wd'); x.checked = d >= 1 && d <= 5; }); $('sc-hrs').value = ''; });
+    } });
+}
+function setTimeOff() {
+  var s = st.settings;
+  var h = '<div class="card"><h2>Year and hours</h2><div class="form-grid"><div class="field"><label for="t-ysm">Year starts</label><div style="display:flex;gap:8px"><select id="t-ysm">' + MON.map(function (m, i) { return '<option value="' + (i + 1) + '"' + (s.ysM === i + 1 ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select><select id="t-ysd" style="max-width:90px">' + Array.apply(null, Array(28)).map(function (_, i) { return '<option' + (s.ysD === i + 1 ? ' selected' : '') + '>' + (i + 1) + '</option>'; }).join('') + '</select></div></div>' +
+    '<div class="field"><label for="t-hrs">Working hours per day</label><input type="number" id="t-hrs" min="1" max="24" step="0.5" value="' + s.hours + '"></div></div><p class="muted small-note">Yearly limits, when a policy has one, reset on the year start date (unused days carry over only if the policy allows it). A full day counts as the working hours per day. Custom hours count only that window (8 hours = 1 day).</p></div>';
+  h += '<div class="card"><h2>Approval flow</h2><p class="muted" style="margin:0 0 8px">Requests on a policy that needs approval go to every admin (set admins on the Team tab). Any one admin can approve or reject. The requester is emailed the decision.</p>' +
+    '<label class="check"><input type="checkbox" id="t-self"' + (s.selfApprove !== false ? ' checked' : '') + '> <span>Admins can approve their own requests</span></label>' +
+    '<p class="muted small-note">Turn this off once there is more than one admin, so another admin approves an admin’s time off. When you are the only admin, your own requests stay approvable by you.</p></div>';
+  h += '<div class="card"><div class="card-head"><h2>Policies</h2><button type="button" class="primary" id="pol-add">+ Add policy</button></div><p class="muted" style="margin:0 0 8px">A yearly limit is optional. Policies without one are request and approve only, with no balance.</p><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Policy</th><th>Yearly limit</th><th>Approval</th><th>Custom hours</th><th>Rules</th><th></th></tr></thead><tbody>';
+  st.policies.forEach(function (p) {
+    h += '<tr><td><span class="pol-swatch ' + polKey(p) + '"></span><b>' + esc(p.name) + '</b></td><td>' + (hasLimit(p) ? dy(+p.limit) : 'None') + '</td><td>' + (p.approvals ? 'Required' : 'Not required') + '</td><td>' + (p.custom ? 'Yes' : 'No') + '</td><td class="sub wrap">' + esc(polRuleText(p)) + '</td><td class="acts">' + iconBtn('pol-edit', p.id, 'Edit policy', ICO_EDIT) + iconBtn('pol-del', p.id, 'Delete policy', ICO_DEL, true) + '</td></tr>';
+  });
+  h += '</tbody></table></div></div>';
+  if (holYear == null) holYear = new Date().getFullYear();
+  var years = {};
+  st.holidays.forEach(function (x) {
+    var y0 = pd(holStart(x)).getFullYear(), y1 = pd(holEnd(x)).getFullYear();
+    for (var y = y0; y <= y1; y++) years[y] = true;
+  });
+  var ylist = Object.keys(years).map(Number).sort();
+  var shownH = st.holidays.filter(function (x) { return pd(holStart(x)).getFullYear() <= +holYear && pd(holEnd(x)).getFullYear() >= +holYear; }).sort(function (a, b) { return holStart(a) < holStart(b) ? -1 : 1; });
+  h += '<div class="card"><div class="card-head"><h2>Holidays</h2><button type="button" class="primary" id="hol-add">+ Add holiday</button></div><p class="muted" style="margin:0 0 8px">A holiday can be one day or a range (start date plus an optional end date). Turn off “Office closed (day off)” for a holiday the office still works, like Martin Luther King Jr. Day. Those days stay on the calendar as workdays and are counted if someone requests time off. If the office is closed and you will still approve pay for a full 8-hour day, turn on PTOA. Office closed and PTOA apply to every day in the range. Staff should reflect a full 8-hour day on their time card.</p>' +
+    '<div class="field" style="max-width:160px;margin-bottom:10px"><label for="hol-year">Year</label><select id="hol-year">' + ylist.map(function (y) { return '<option' + (y === +holYear ? ' selected' : '') + '>' + y + '</option>'; }).join('') + '</select></div>' +
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Holiday</th><th>Date</th><th>Office closed</th><th></th></tr></thead><tbody>';
+  shownH.forEach(function (x) {
+    h += '<tr><td><b>' + esc(x.name) + '</b></td><td>' + holDateLabel(x) + '</td><td>' + holBadge(x) + '</td><td class="acts">' + iconBtn('hol-edit', x.id, 'Edit holiday', ICO_EDIT) + iconBtn('hol-del', x.id, 'Delete holiday', ICO_DEL, true) + '</td></tr>';
+  });
+  if (!shownH.length) h += '<tr><td colspan="4" class="sub">No holidays in this year.</td></tr>';
+  h += '</tbody></table></div></div>';
+  h += '<div class="card"><div class="card-head"><h2>Balance adjustments</h2></div><p class="muted" style="margin:0 0 8px">Add or subtract days for a policy that has a yearly limit. Use a negative number to subtract. Vacation, Sick Day, and Comp Time have no balance, so they do not appear here.</p><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Employee</th><th>Policy</th><th class="num">Days</th><th>Note</th><th>Date</th><th></th></tr></thead><tbody>';
+  st.adjustments.forEach(function (a) {
+    h += '<tr><td><b>' + esc(emp(a.emp).name) + '</b></td><td>' + esc(pol(a.pol) ? pol(a.pol).name : '—') + '</td><td class="num"' + (a.days < 0 ? ' style="color:var(--red);font-weight:600"' : '') + '>' + (a.days > 0 ? '+' : '') + num(a.days) + '</td><td>' + esc(a.note || '—') + '</td><td class="sub">' + fShort(a.date) + '</td><td class="acts">' + iconBtn('adj-del', a.id, 'Delete adjustment', ICO_DEL, true) + '</td></tr>';
+  });
+  if (!st.adjustments.length) h += '<tr><td colspan="6" class="sub">No adjustments.</td></tr>';
+  h += '</tbody></table></div><div class="inline-form"><div class="field"><label for="ad-emp">Employee</label><select id="ad-emp">' + st.staff.map(function (e) { return '<option value="' + e.id + '">' + esc(e.name) + '</option>'; }).join('') + '</select></div><div class="field"><label for="ad-pol">Policy</label><select id="ad-pol">' + st.policies.filter(hasLimit).map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('') + '</select></div><div class="field" style="flex:0 0 110px"><label for="ad-days">Days</label><input type="number" id="ad-days" step="0.25" placeholder="-1.5"></div><div class="field"><label for="ad-note">Note</label><input type="text" id="ad-note" placeholder="Reason"></div><button type="button" class="primary" id="ad-add">Add adjustment</button></div></div>';
+  h += hcCard();
+  return h;
+}
+var emAud = 'req', emEvt = 'submitted';
+function setNotif() {
+  var c = emCfg();
+  var h = '<div class="card"><h2>Email</h2><p class="muted" style="margin:0 0 6px">Turn each email on or off and choose who gets it. Staff only ever get email about their own requests and decisions, never about another person’s.</p>';
+  h += '<div class="tbl-wrap"><table class="tbl em-events"><thead><tr><th>Email</th><th>On</th><th>To the requester</th><th>To approvers</th></tr></thead><tbody>';
+  EM_EVENTS.forEach(function (x) {
+    var ev = c.events[x[0]];
+    var sub = { reminder: '<div class="sub em-when">Requests pending for <input type="number" id="em-remind-days" min="0" max="30" value="' + (+st.settings.remindAfter || 0) + '"> days or more, once a day.</div>',
+      upcoming: '<div class="sub em-when">Sent <input type="number" id="em-upcoming-days" min="0" max="30" value="' + (+st.settings.upcomingDays || 0) + '"> day(s) before approved time off starts.</div>',
+      digest: '<div class="sub em-when">Sent every <select id="em-digest-day">' + WD.map(function (w, i) { return '<option value="' + i + '"' + (+st.settings.digestDay === i ? ' selected' : '') + '>' + w + '</option>'; }).join('') + '</select> morning.</div>' }[x[0]] || '';
+    h += '<tr><td><b>' + x[1] + '</b>' + sub + '</td>' +
+      '<td><input type="checkbox" class="switch" data-em-on="' + x[0] + '"' + (ev.on ? ' checked' : '') + ' aria-label="' + x[1] + ' on"></td>' +
+      '<td>' + (x[0] === 'reminder' || x[0] === 'digest' ? '<span class="sub">Approvers only</span>' : '<label class="check em-check"><input type="checkbox" data-em-to="' + x[0] + ':req"' + (ev.req ? ' checked' : '') + '> <span>Staff format</span></label>') + '</td>' +
+      '<td><label class="check em-check"><input type="checkbox" data-em-to="' + x[0] + ':app"' + (ev.app ? ' checked' : '') + '> <span>Approver format</span></label></td></tr>';
+  });
+  h += '</tbody></table></div><div class="row-actions" style="margin-top:10px"><button type="button" class="ghost" id="em-run-now">Send today’s scheduled emails now</button><span class="sub">Reminder, upcoming and weekly emails go out automatically each morning (about 7 AM CT) when turned on.</span></div></div>';
+  // format editor
+  var ev = c.events[emEvt], noReq = (emEvt === 'reminder' || emEvt === 'digest') && emAud === 'req';
+  h += '<div class="card"><div class="card-head"><h2>Email format</h2></div>' +
+    '<div class="tabs em-tabs"><span class="em-tabs-label">Format for</span>' + [['req', 'Staff (requester)'], ['app', 'Approvers (admins)']].map(function (a) { return '<button type="button" class="chip' + (emAud === a[0] ? ' is-active' : '') + '" data-em-aud="' + a[0] + '">' + a[1] + '</button>'; }).join('') + '</div>' +
+    '<p class="muted small-note" style="margin:8px 0 12px">' + (emAud === 'req' ? 'One format for every staff member. It is used only for the person’s own request.' : 'Used for everyone who approves time off.') + '</p>' +
+    '<div class="em-grid"><div class="em-edit">' +
+    '<div class="field"><label for="em-evt">Email</label><select id="em-evt">' + EM_EVENTS.map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === emEvt ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></div>' +
+    (noReq ? '<p class="muted">This email goes to approvers only. Switch to “Approvers (admins)” to edit it.</p>' :
+    '<div class="field"><label for="em-subj">Subject</label><input type="text" id="em-subj" maxlength="140" value="' + esc(ev.subj[emAud]) + '"></div>' +
+    '<div class="field"><label for="em-intro">Opening line</label><textarea class="sm" id="em-intro" maxlength="400">' + esc(ev.intro[emAud]) + '</textarea></div>' +
+    '<p class="muted small-note em-ph">Placeholders: <code>{name}</code> <code>{first}</code> <code>{type}</code> <code>{dates}</code> <code>{status}</code> <code>{approver}</code> <code>{approvers}</code> <code>{office}</code>' + (emEvt === 'reminder' || emEvt === 'digest' ? ' <code>{count}</code>' : '') + '</p>' +
+    '<button type="button" class="text-act" id="em-reset">Reset this email’s wording</button>') +
+    '<div class="field em-fields-pick"><label>Information included in ' + (emAud === 'req' ? 'staff' : 'approver') + ' emails</label><div class="em-checks">' + EM_FIELDS.map(function (f) {
+      return '<label class="check"><input type="checkbox" data-em-field="' + f[0] + '"' + (c.fields[emAud].indexOf(f[0]) >= 0 ? ' checked' : '') + '> <span>' + f[1] + '</span></label>';
+    }).join('') + '</div><p class="muted small-note">Blank items are left out (for example, no approver note on an approval without one).</p></div>' +
+    '</div><div class="em-preview-wrap"><div class="em-preview-label">Live preview</div><div id="em-preview"></div></div></div></div>';
+  // recent emails (from the Apps Script's send log)
+  h += '<div class="card"><div class="card-head"><h2>Recent emails</h2><button type="button" class="ghost sm" id="em-log-refresh">Refresh</button></div><p class="muted" style="margin:0 0 6px">The last emails Office Hub sent for Time Off, newest first. Each person only gets their own.</p><div id="em-log-box"><p class="muted small-note">Loading…</p></div>';
+  return h + '</div>';
+}
+var emLog = { at: 0, res: null };
+function paintEmailLog(res) {
+  var box = $('em-log-box'); if (!box) return;
+  if (!res || !res.ok) { box.innerHTML = '<p class="muted small-note">Couldn’t load the email log' + (res && res.code ? ' (' + esc(res.code) + ')' : '') + '. Make sure the Apps Script is updated to v10.</p>'; return; }
+  var L = res.log || [];
+  if (!L.length) { box.innerHTML = '<p class="muted small-note">No Time Off emails yet.</p>'; return; }
+  box.innerHTML = L.map(function (l) {
+    var lab = (EM_EVENTS.filter(function (x) { return x[0] === l.kind; })[0] || [0, l.kind])[1];
+    return '<div class="log-item"><span>' + esc(ctStamp(l.at)) + ' · ' + esc(lab) + ' · ' + (l.aud === 'req' ? 'Staff format' : 'Approver format') + '</span><br><b>' + esc(l.subject) + '</b><br><span class="sub">To: ' + esc(l.to) + (l.ok === false ? ' · not sent: ' + esc(l.err || 'error') : '') + '</span></div>';
+  }).join('');
+}
+function loadEmailLog(force) {
+  if (!$('em-log-box')) return;
+  if (!force && emLog.res && Date.now() - emLog.at < 15000) return paintEmailLog(emLog.res);
+  timeoffPost('timeofflog', {}).then(function (res) { emLog = { at: Date.now(), res: res }; paintEmailLog(res); });
+}
+function emSampleRequest() {
+  var want = { submitted: 'pending', approved: 'approved', rejected: 'rejected', cancelled: 'cancelled', reminder: 'pending', upcoming: 'approved', digest: 'approved' }[emEvt];
+  var list = st.requests.filter(function (r) { return r.status === want; }).sort(function (a, b) { return a.submitted < b.submitted ? 1 : -1; });
+  var r = list[0] || st.requests[0];
+  if (emEvt === 'rejected' && r && !r.note) r = list.filter(function (x) { return x.note; })[0] || r;
+  return r;
+}
+function renderEmailPreview() {
+  var box = $('em-preview'); if (!box) return;
+  var c = emCfg(), ev = c.events[emEvt];
+  if ((emEvt === 'reminder' || emEvt === 'digest') && emAud === 'req') { box.innerHTML = '<p class="muted">This email goes to approvers only.</p>'; return; }
+  var r = emSampleRequest(); if (!r) { box.innerHTML = '<p class="muted">No sample request.</p>'; return; }
+  var list = emEvt === 'reminder' ? st.requests.filter(function (x) { return x.status === 'pending'; }).slice(0, 3) : emEvt === 'digest' ? st.requests.filter(function (x) { return x.status === 'approved' && x.end >= todayStr(); }).sort(function (a, b) { return a.start < b.start ? -1 : 1; }).slice(0, 3) : null;
+  var ctx = emCtx(emEvt, r, list);
+  var to = emAud === 'req' ? emp(r.emp).name : approvers().map(function (a) { return a.name; }).join(', ');
+  box.innerHTML = '<div class="em-env"><div><b>From:</b> ' + EM_FROM + '</div><div><b>To:</b> ' + esc(to) + '</div><div><b>Subject:</b> ' + esc(fillTpl(ev.subj[emAud], ctx)) + '</div>' + (ev.on && ev[emAud] ? '' : '<div class="em-off">This email is turned off for this group, so it would not be sent.</div>') + '</div>' + withBanner(emailHtml(emAud, emEvt, r, list)) +
+    '<p class="muted small-note" style="margin:6px 0 0">Sample: ' + esc(emp(r.emp).name) + '’s ' + esc(pol(r.pol).name) + ' request.</p>';
+}
+function polDialog(id) {
+  var p = id ? pol(id) : { name: '', limit: null, approvals: 1, custom: true, accrual: 'year', carry: null, notice: 0, maxRun: null, neg: true };
+  var carrySel = p.carry === 'all' ? 'all' : (p.carry ? 'some' : 'none');
+  modal(id ? 'Edit policy' : 'Add policy',
+    '<div class="field"><label for="p-name">Policy name</label><input id="p-name" type="text" maxlength="40" value="' + esc(p.name) + '" placeholder="e.g. Personal Day"></div>' +
+    '<label class="check"><input type="checkbox" id="p-app"' + (p.approvals ? ' checked' : '') + '> <span>Approval required (otherwise approved automatically)</span></label>' +
+    '<label class="check"><input type="checkbox" id="p-cust"' + (p.custom ? ' checked' : '') + '> <span>Allow custom hours (a start and end time on one day)</span></label>' +
+    '<div class="form-grid"><div class="field"><label for="p-notice">Minimum notice (days)</label><input id="p-notice" type="number" min="0" step="1" value="' + (+p.notice || 0) + '"></div>' +
+    '<div class="field"><label for="p-max">Max days per request</label><input id="p-max" type="number" min="0.5" step="0.5" value="' + (+p.maxRun || '') + '" placeholder="No max"></div></div>' +
+    '<div class="field"><label for="p-limit">Yearly limit (days) <span class="opt">(optional — leave blank for no balance)</span></label><input id="p-limit" type="number" min="0" step="0.5" placeholder="e.g. 5" value="' + (hasLimit(p) ? p.limit : '') + '"></div>' +
+    '<div id="p-limit-rules"' + (hasLimit(p) ? '' : ' hidden') + '><div class="form-grid"><div class="field"><label for="p-accr">How it is earned</label><select id="p-accr"><option value="year"' + (p.accrual !== 'month' ? ' selected' : '') + '>All at the start of the year</option><option value="month"' + (p.accrual === 'month' ? ' selected' : '') + '>Earned monthly (1/12 each month)</option></select></div>' +
+    '<div class="field"><label for="p-carry">Unused days at year end</label><select id="p-carry"><option value="none"' + (carrySel === 'none' ? ' selected' : '') + '>Expire (no carryover)</option><option value="some"' + (carrySel === 'some' ? ' selected' : '') + '>Carry over up to…</option><option value="all"' + (carrySel === 'all' ? ' selected' : '') + '>Carry over all</option></select></div></div>' +
+    '<div class="field" id="p-carry-max-wrap"' + (carrySel === 'some' ? '' : ' hidden') + ' style="max-width:200px"><label for="p-carry-max">Carry over up to (days)</label><input id="p-carry-max" type="number" min="0.5" step="0.5" value="' + (carrySel === 'some' ? p.carry : '') + '"></div>' +
+    '<label class="check" style="margin-top:10px"><input type="checkbox" id="p-neg"' + (p.neg ? ' checked' : '') + '> <span>Let staff go over the limit (show a warning instead of blocking)</span></label></div>' +
+    '<p class="muted small-note">Admins can always submit past these rules. Notice and max length apply to new requests only.</p>',
+    'Save', function () {
+      var nm = $('p-name').value.trim(); if (!nm) return 'Give the policy a name.';
+      var limRaw = $('p-limit').value.trim(), cs = $('p-carry').value, cm = parseFloat($('p-carry-max').value);
+      var o = { name: nm, approvals: $('p-app').checked ? 1 : 0, custom: $('p-cust').checked, limit: limRaw === '' ? null : parseFloat(limRaw),
+        notice: Math.max(0, parseInt($('p-notice').value, 10) || 0), maxRun: parseFloat($('p-max').value) > 0 ? parseFloat($('p-max').value) : null,
+        accrual: $('p-accr').value, carry: cs === 'all' ? 'all' : (cs === 'some' ? cm : null), neg: $('p-neg').checked };
+      if (o.limit != null && (isNaN(o.limit) || o.limit < 0)) return 'Enter a yearly limit of 0 or more, or leave it blank.';
+      if (cs === 'some' && !(cm > 0)) return 'Enter how many days can carry over.';
+      if (id) { for (var k in o) p[k] = o[k]; } else { o.id = uid(); st.policies.push(o); }
+      save(); render(); toast('Policy saved.');
+    }, { init: function () {
+      var sync = function () { $('p-limit-rules').hidden = $('p-limit').value.trim() === ''; $('p-carry-max-wrap').hidden = $('p-carry').value !== 'some'; };
+      $('p-limit').addEventListener('input', sync); $('p-carry').addEventListener('change', sync);
+    } });
+}
+function bindPtoaField() {
+  var closed = $('h-closed') && $('h-closed').checked;
+  if ($('h-ptoa-wrap')) $('h-ptoa-wrap').hidden = !closed;
+  if (!closed && $('h-ptoa')) $('h-ptoa').checked = false;
+}
+function holDialog(id) {
+  var x = id ? st.holidays.filter(function (h) { return h.id === id; })[0] : { name: '', date: '', end: '', closed: true, ptoa: false };
+  if (!x) return;
+  var endVal = (x.end && x.end !== x.date) ? x.end : '';
+  modal(id ? 'Edit holiday' : 'Add holiday',
+    '<div class="field"><label for="h-name">Name</label><input id="h-name" type="text" maxlength="80" value="' + esc(x.name) + '" placeholder="e.g. Office holiday break"></div>' +
+    '<div class="field"><label for="h-date">Start date</label><input id="h-date" type="date" value="' + esc(x.date) + '"></div>' +
+    '<div class="field"><label for="h-end">End date <span class="opt">(optional)</span></label><input id="h-end" type="date" value="' + esc(endVal) + '"></div>' +
+    '<p class="muted small-note">Leave End date blank for a one-day holiday. Office closed and PTOA apply to every day in the range.</p>' +
+    '<label class="check"><input type="checkbox" id="h-closed"' + (x.closed ? ' checked' : '') + '> <span>Office closed (day off)</span></label>' +
+    '<p class="muted small-note">When this is off, the holiday still appears on the calendar as a workday and is counted if someone requests time off that day.</p>' +
+    '<div id="h-ptoa-wrap"' + (x.closed ? '' : ' hidden') + '><label class="check"><input type="checkbox" id="h-ptoa"' + (isPtoa(x) ? ' checked' : '') + '> <span>PTOA (paid full 8-hour day)</span></label>' +
+    '<p class="muted small-note">On a PTOA day the office is closed, and staff should reflect a full 8-hour day on their time card.</p></div>',
+    'Save', function () {
+      var nm = $('h-name').value.trim(), dt = $('h-date').value, en = $('h-end').value;
+      if (!nm || !dt) return 'Add a name and a start date.';
+      if (en && en < dt) return 'The end date must be on or after the start date.';
+      if (en === dt) en = '';
+      var closed = $('h-closed').checked, ptoa = closed && $('h-ptoa') && $('h-ptoa').checked;
+      if (id) { x.name = nm; x.date = dt; x.end = en; x.closed = closed; x.ptoa = ptoa; }
+      else st.holidays.push({ id: uid(), date: dt, end: en, name: nm, closed: closed, ptoa: ptoa });
+      save(); render(); toast('Holiday saved.');
+    }, { init: function () { if ($('h-closed')) $('h-closed').addEventListener('change', bindPtoaField); } });
+}
+
+/* ---------- availability card + Outlook card on the Calendar page ---------- */
+function availCard() {
+  var T = todayStr(), D = isWE(T) || isClosedHol(T) ? nextBizDay(addDays(T, 1)) : T;
+  while (isClosedHol(D) || isWE(D)) D = addDays(D, 1);
+  var av = availability(D);
+  var h = '<div class="card side-card"><div class="card-head"><h2>People’s availability</h2><span class="muted small-note" style="margin:0">' + (D === T ? 'Today, ' : 'Next business day, ') + fLong(D) + '</span></div>';
+  av.forEach(function (a) { h += '<div class="avail-row"><span class="avail-name">' + whoHtml(a.e) + '</span><span class="avail-status' + (a.cls === 'in' ? ' in' : '') + '">' + esc(a.txt) + (a.sub ? '<span class="avail-sub">' + esc(a.sub) + '</span>' : '') + '</span></div>'; });
+  return h + '</div>';
+}
+
+/* ---------- link to the v11 Hub (board members, who am I, admin) ---------- */
+var cur = null, mineTab = 'balances', setTab = 'general', histPol = 'all', histStat = 'all', histEmp = 'all';
+var calStart, holYear;
+var SECTIONS = { 'to-mine': rMine, 'to-calendar': rCalendar, 'to-approvals': rApprovals, 'to-settings': rTOSettings };
+var ADMIN_ONLY = { 'to-approvals': 1, 'to-settings': 1 };
+function hubMembers() { try { return (typeof window.members !== 'undefined' && window.members) || []; } catch (e) { return []; } }
+function sync() {
+  var list = hubMembers(), hubMe = (typeof window.me !== 'undefined') ? window.me : null;
+  var adminPair = (window.state && window.state.admin) || null;
+  st.staff = list.map(function (m) {
+    var adm = isAdminMember({ id: m.id, name: m.name || m.fullName || '' });
+    return { id: m.id, name: m.name || m.fullName || 'Member', avatarUrl: m.avatarUrl || '', initials: m.initials || '', admin: adm, title: adm ? 'Administrator' : 'Staff' };
+  });
+  st.me = hubMe && hubMe.id ? hubMe.id : '';
+  if (st.me && !st.staff.some(function (e) { return e.id === st.me; })) st.staff.push({ id: st.me, name: hubMe.name || 'You', avatarUrl: hubMe.avatarUrl || '', admin: isAdminMember(hubMe), title: isAdminMember(hubMe) ? 'Administrator' : 'Staff' });
+  HM = holidayMap();
+}
+function render() {
+  HM = holidayMap();
+  if (!cur || !SECTIONS[cur]) return;
+  if (!SYNC.loaded || SYNC.failed || SYNC.off) {
+    var box = $('sec-' + cur);
+    if (box) box.innerHTML = '<div class="card to-wait"><h2>Time Off</h2><p class="muted">' + (SYNC.loaded ? esc(storageMsg()) : 'Loading time off…') + '</p></div>';
+    return;
+  }
+  if (ADMIN_ONLY[cur] && !isAdmin()) { cur = 'to-mine'; }
+  SECTIONS[cur]();
+}
+function refreshNav() {
+  var admin = isAdmin();
+  document.querySelectorAll('[data-to-admin]').forEach(function (n) { n.hidden = !admin; });
+  var pc = st.requests.filter(function (r) { return r.status === 'pending'; }).length;
+  var b = $('to-nav-pending');
+  if (b) { b.textContent = pc; b.hidden = !(admin && pc); }
+}
+function go(s) {
+  if (typeof window.showSection === 'function') window.showSection(s); else { cur = s; render(); }
+}
+
+/* ---------- events (only inside Time Off) ---------- */
+document.addEventListener('click', function (e) {
+  var t = e.target.closest('button, a'); if (!t || !t.closest('.to-scope')) return;
+  var d = t.dataset;
+  if (d.go) return go(d.go);
+  if (d.goTab) { mineTab = d.goTab; draftPol = null; if (cur !== 'to-mine') return go('to-mine'); return render(); }
+  if (d.newpol) { draftPol = d.newpol; mineTab = 'new'; if (cur !== 'to-mine') return go('to-mine'); return render(); }
+  if (d.cancel) {
+    var r = st.requests.filter(function (x) { return x.id === d.cancel; })[0];
+    return modal('Cancel this request?', '<p class="muted">' + esc(pol(r.pol).name) + ' · ' + fRange(r.start, r.end) + '</p>', 'Cancel request', function () { r.status = 'cancelled'; r.at = new Date().toISOString(); r.note = 'Cancelled by employee'; var n = notify('cancelled', r); save(); render(); refreshNav(); toast('Request cancelled.' + (n ? ' Email notification on its way.' : '')); }, { danger: true, small: true });
+  }
+  if (d.cal) { calMonth = d.cal === 'today' ? monthStart(todayStr()) : monthAdd(calMonth || monthStart(todayStr()), d.cal === 'next' ? 1 : -1); return rCalendar(); }
+  if (t.id === 'cal-filter-btn') { calFiltersOpen = !calFiltersOpen; return rCalendar(); }
+  if (d.decide) { if (!isAdmin()) return; return decide(d.id, d.decide); }
+  if (d.settab) { setTab = d.settab; return rTOSettings(); }
+  if (d.addFor) return overrideDialog();
+  if (d.hcPreset) { hc.preset = d.hcPreset; if (hc.preset === 'custom' && !hc.to) { hc.to = addMonthsStr(todayStr(), -3); hc.from = addMonthsStr(todayStr(), -12); } return rTOSettings(); }
+  if (t.id === 'hc-run') return hcRun();
+  if (d.goSettab) { setTab = d.goSettab; return go('to-settings'); }
+  if (d.ics === 'copy') return copyFeed();
+  if (d.ics === 'download') return downloadICS();
+  if (t.id === 'ics-regen') {
+    if (!isAdmin()) return;
+    return modal('Regenerate feed link?', '<p class="muted">This creates a new calendar link. Existing Outlook subscriptions would stop updating until people subscribe with the new link.</p>', 'Regenerate', function () {
+      st.settings.feedToken = newFeedToken(); save(); render(); toast('New calendar link created. The old link stops working after this saves.');
+    }, { danger: true, small: true });
+  }
+  if (!isAdmin()) return;
+  if (d.sched) return schedDialog(d.sched);
+  if (d.emAud) { emAud = d.emAud; return rTOSettings(); }
+  if (t.id === 'em-reset') { var dd = emDefaults().events[emEvt]; emCfg().events[emEvt].subj[emAud] = dd.subj[emAud]; emCfg().events[emEvt].intro[emAud] = dd.intro[emAud]; save(); rTOSettings(); return toast('Wording reset.'); }
+  if (t.id === 'em-run-now') {
+    t.disabled = true;
+    return timeoffPost('timeoffdaily', { force: 1 }).then(function (res) {
+      t.disabled = false;
+      if (!res || !res.ok) return toast('Couldn’t run scheduled emails' + (res && res.code ? ' (' + res.code + ')' : '') + '.');
+      loadEmailLog(true);
+      toast(res.sent && res.sent.length ? 'Sent: ' + res.sent.join(', ') + '.' : 'Nothing to send (turned off, already sent today, or nothing due).');
+    });
+  }
+  if (t.id === 'em-log-refresh') return loadEmailLog(true);
+  if (d.act === 'pol-edit') return polDialog(d.id);
+  if (d.act === 'pol-del') { var used = st.requests.some(function (r) { return r.pol === d.id; }); if (used) return modal('Can’t delete this policy', '<p class="muted">It already has requests on file. You can edit it instead, or turn off its yearly limit.</p>', null, null, { small: true }); st.policies = st.policies.filter(function (p) { return p.id !== d.id; }); st.adjustments = st.adjustments.filter(function (a) { return a.pol !== d.id; }); save(); render(); return toast('Policy deleted.'); }
+  if (d.act === 'hol-edit') return holDialog(d.id);
+  if (d.act === 'hol-del') { st.holidays = st.holidays.filter(function (h) { return h.id !== d.id; }); save(); render(); return toast('Holiday deleted.'); }
+  if (d.act === 'adj-del') { st.adjustments = st.adjustments.filter(function (a) { return a.id !== d.id; }); save(); render(); return toast('Adjustment deleted.'); }
+  if (t.id === 'pol-add') return polDialog(null);
+  if (t.id === 'hol-add') return holDialog(null);
+  if (t.id === 'ad-add') { var dyv = parseFloat($('ad-days').value); if (!dyv) return toast('Enter the number of days (use a minus sign to subtract).'); st.adjustments.push({ id: uid(), emp: $('ad-emp').value, pol: $('ad-pol').value, days: dyv, note: $('ad-note').value.trim(), date: todayStr() }); save(); render(); return toast('Adjustment added.'); }
+});
+document.addEventListener('input', function (e) {
+  if (e.target && e.target.id === 'cal-search') { calQuery = e.target.value; applyCalSearch(); }
+  if (e.target && (e.target.id === 'em-subj' || e.target.id === 'em-intro') && isAdmin()) {
+    var evc = emCfg().events[emEvt]; if (e.target.id === 'em-subj') evc.subj[emAud] = e.target.value; else evc.intro[emAud] = e.target.value;
+    save(); renderEmailPreview();
+  }
+});
+document.addEventListener('change', function (e) {
+  var t = e.target; if (!t.closest || !t.closest('.to-scope')) return;
+  if (t.dataset.admin) {
+    if (!isAdmin()) { t.checked = !t.checked; return; }
+    var who = emp(t.dataset.admin), list = (st.admins || []).filter(function (x) { return x !== who.id; });
+    if (!t.checked && isOwner(who)) { t.checked = true; return toast('The office owner is always an administrator.'); }
+    if (!t.checked && adminCount() <= 1) { t.checked = true; return toast('There must be at least one administrator.'); }
+    if (t.checked) list.push(who.id);
+    st.admins = list; save(); sync(); refreshNav(); render();
+    if (typeof window.renderSidebarUser === 'function') window.renderSidebarUser();
+    return toast(who.name + (t.checked ? ' is now an administrator.' : ' is now an employee.'));
+  }
+  if (t.id === 'hc-from' || t.id === 'hc-to' || t.id === 'hc-emp' || t.id === 'hc-pol') { hc[t.id.slice(3)] = t.value; return hcPreview(); }
+  if (t.id === 't-self') { if (!isAdmin()) return; st.settings.selfApprove = t.checked; save(); return toast('Saved.'); }
+  if (t.id === 'em-remind-days' || t.id === 'em-upcoming-days' || t.id === 'em-digest-day') { if (!isAdmin()) return; var key = { 'em-remind-days': 'remindAfter', 'em-upcoming-days': 'upcomingDays', 'em-digest-day': 'digestDay' }[t.id]; st.settings[key] = Math.max(0, parseInt(t.value, 10) || 0); save(); return toast('Saved.'); }
+  if (t.dataset.emOn) { if (!isAdmin()) return; emCfg().events[t.dataset.emOn].on = t.checked; save(); renderEmailPreview(); if (t.checked && /^(reminder|upcoming|digest)$/.test(t.dataset.emOn)) setTimeout(function () { timeoffPost('timeofftrigger', {}); }, 1500); return toast('Saved.'); }
+  if (t.dataset.emTo) { if (!isAdmin()) return; var pr = t.dataset.emTo.split(':'); emCfg().events[pr[0]][pr[1]] = t.checked; save(); renderEmailPreview(); return toast('Saved.'); }
+  if (t.dataset.emField) { if (!isAdmin()) return; var fl = emCfg().fields[emAud], fk = t.dataset.emField; if (t.checked) { if (fl.indexOf(fk) < 0) fl.push(fk); } else emCfg().fields[emAud] = fl.filter(function (x) { return x !== fk; }); save(); return renderEmailPreview(); }
+  if (t.id === 'em-evt') { emEvt = t.value; return rTOSettings(); }
+  if (t.id === 'hol-year') { holYear = +t.value; return rTOSettings(); }
+  if (t.id === 't-ysm' || t.id === 't-ysd') { st.settings.ysM = +$('t-ysm').value; st.settings.ysD = +$('t-ysd').value; save(); return toast('Saved.'); }
+  if (t.id === 't-hrs') { var v = parseFloat(t.value); if (v > 0) { st.settings.hours = v; save(); toast('Saved.'); } return; }
+  if (t.id === 'g-name') { st.settings.name = t.value; save(); return toast('Saved.'); }
+  if (t.id === 'cal-month') { calMonth = t.value; return rCalendar(); }
+  if (t.dataset.calpol) { calHidePol[t.dataset.calpol] = !t.checked; return rCalendar(); }
+  if (t.dataset.calstat) { calHideStat[t.dataset.calstat] = !t.checked; return rCalendar(); }
+  if (t.id === 'to-f-pol') { histPol = t.value; return rApprovals(); }
+  if (t.id === 'to-f-stat') { histStat = t.value; return rApprovals(); }
+  if (t.id === 'to-f-emp') { histEmp = t.value; return rApprovals(); }
+});
+
+st = normalize(seed());
+setInterval(function () { if (!document.hidden && (cur || document.querySelector('.nav-btn.is-active[data-section="overview"]'))) refreshRemote(false); }, 60000);
+
+window.OfficeTimeOff = {
+  /** Called by the Hub after it knows who you are and who is on the board. Starts loading Time Off data. */
+  ready: function () { sync(); refreshNav(); loadRemote(); },
+  /** Called by the Hub's showSection for every section change. */
+  show: function (name) {
+    cur = SECTIONS[name] ? name : null;
+    if (name === 'settings') { sync(); var slot = $('to-ics-slot'); if (slot) slot.innerHTML = icsCard(); return; }
+    if (name === 'overview') { refreshRemote(false); return; }
+    if (!cur) return;
+    sync(); refreshNav();
+    if (SYNC.loaded && ADMIN_ONLY[cur] && !isAdmin()) { go('to-mine'); return; }
+    render();
+    refreshRemote(false);
+    var main = $('main'); if (main) main.scrollTop = 0;
+  },
+  isAdminMember: function (m) { return isAdminMember(m); },
+  /** Overview: the People's availability card. */
+  availHtml: function () {
+    if (!SYNC.loaded || SYNC.failed || SYNC.off) return '<div class="card"><h2>Availability</h2><p class="muted">' + (SYNC.loaded ? esc(storageMsg()) : 'Loading…') + '</p></div>';
+    sync(); HM = holidayMap(); return availCard();
+  },
+  requestedSection: function () {
+    var m = String(location.search || '').match(/[?&]section=(to-[a-z]+)/);
+    return m && SECTIONS[m[1]] ? m[1] : null;
+  },
+  /** Assigned to-dos (Overview). Kept with Time Off data so they are office-wide. */
+  loaded: function () { return SYNC.loaded && !SYNC.failed && !SYNC.off; },
+  tasks: function () { if (!Array.isArray(st.tasks)) st.tasks = []; return st.tasks; },
+  setTasks: function (list) { st.tasks = Array.isArray(list) ? list : []; return save(); }
+};
+})();

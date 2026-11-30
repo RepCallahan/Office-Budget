@@ -33,7 +33,11 @@ function el(tag, cls, s) {
   if (s != null) n.textContent = s;
   return n;
 }
-function isAdmin() { return Docs.isAdmin(me, state && state.admin); }
+function isAdmin() {
+  // Administrators are managed in Time Off › Settings › Team (the office owner is always one).
+  if (window.OfficeTimeOff && window.OfficeTimeOff.isAdminMember) return window.OfficeTimeOff.isAdminMember(me);
+  return Docs.isAdmin(me, state && state.admin);
+}
 
 function findMember(id, name) {
   var i, m;
@@ -174,6 +178,21 @@ function iconBtn(cls, label, path, fn) {
 var PEN = 'M4 20h4L19 9l-4-4L4 16z';
 var TRASH = 'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13';
 
+/* ---------- signed-in member (sidebar) ---------- */
+function renderSidebarUser() {
+  var box = $('sidebar-user');
+  if (!box) return;
+  if (!me || !me.id) { box.hidden = true; return; }
+  var m = findMember(me.id, me.name) || {};
+  var person = { id: me.id, name: me.name || m.name || '', avatarUrl: me.avatarUrl || m.avatarUrl || '', initials: me.initials || m.initials || '' };
+  var slot = $('sidebar-user-av');
+  slot.textContent = '';
+  slot.appendChild(avatarEl(person, 'sidebar-user-avatar'));
+  text($('sidebar-user-name'), person.name || 'Trello member');
+  text($('sidebar-user-sub'), isAdmin() ? 'Administrator' : 'Staff');
+  box.hidden = false;
+}
+
 /* ---------- navigation ---------- */
 function showSection(name) {
   closeViewer();
@@ -187,6 +206,8 @@ function showSection(name) {
   });
   if (name === 'settings') renderSettings();
   if (name === 'announcements') renderAnnouncements();
+  if (name === 'overview') renderOverview();
+  if (window.OfficeTimeOff) window.OfficeTimeOff.show(name); // Time Off
 }
 document.querySelectorAll('.nav-btn').forEach(function (b) {
   b.addEventListener('click', function () { showSection(b.getAttribute('data-section')); });
@@ -443,7 +464,42 @@ function renderSettings() {
 
   renderStaffEmailSettings();
   renderDemoRemovalCard();
+  renderSettingsForRole(); // staff see only their own items
 }
+/* Settings is for everyone. Staff see their Outlook calendar link and their own announcement email;
+   administrators also see the office-wide settings. */
+function renderSettingsForRole() {
+  var admin = isAdmin();
+  document.querySelectorAll('[data-section-panel="settings"] [data-admin-only]').forEach(function (n) { n.hidden = !admin; });
+  text($('settings-sub'), admin ? 'Your calendar link, plus office-wide settings for administrators.' : 'Your Outlook calendar link and your notification email.');
+  var card = $('my-email-card');
+  if (!card) return;
+  card.hidden = !me; // v16: shown to staff and admins
+  if (card.hidden) return;
+  var cur = splitEmail(staffEmailOf(me.id));
+  $('my-email-local').value = cur.kind === 'legis' ? cur.local : '';
+  text($('my-email-current'), cur.kind === 'legis' ? 'Saved: ' + cur.email : cur.kind === 'other' ? 'Saved now: ' + cur.email + '. Save your office address above to replace it.' : 'No email saved yet.');
+  text($('my-email-error'), '');
+}
+(function bindMyEmail() {
+  var form = $('my-email-form');
+  if (!form) return;
+  form.addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var input = $('my-email-local'), err = $('my-email-error'), btn = $('my-email-save');
+    var v = validateLocalPart(input.value);
+    if (v.error) { text(err, v.error); input.focus(); return; }
+    text(err, '');
+    if (isBusy(btn)) return;
+    withDots(btn, saveStaffEmail(me.id, v.email, false).then(function (res) {
+      if (!res || !res.ok) { text(err, 'Could not save your email. Try again.'); return; }
+      toast('Email saved');
+      renderSettingsForRole();
+    })).catch(function () { text(err, 'Could not save your email. Try again.'); });
+  });
+  var link = $('to-admin-link');
+  if (link) link.addEventListener('click', function () { showSection('to-settings'); });
+})();
 
 /* ---------- staff announcement emails + member purge ---------- */
 function staffEmailOf(id) {
@@ -722,7 +778,185 @@ function refresh(s) {
     else closeViewer();
   }
 }
-function renderAll() { renderList(); renderAnnouncements(); }
+function renderAll() { renderList(); renderAnnouncements(); renderOverviewAnn(); renderTodo(); }
+
+/* ---------- v16: Overview (availability | private to-do list, announcements below) ---------- */
+/* v17: the to-do list is generated, not typed by staff. It lists documents the member must sign, live
+   announcements they still need to acknowledge, and to-dos an admin assigned to them. Sign/acknowledge items
+   check off on their own; an assigned to-do is checked off by the person it is assigned to.
+   Assigned to-dos are office-wide and saved with the Time Off data in the Hub's Google storage. */
+var taskEditId = null;
+function tasks() { return (window.OfficeTimeOff && window.OfficeTimeOff.tasks) ? window.OfficeTimeOff.tasks() : []; }
+function tasksSave(a) {
+  if (!window.OfficeTimeOff || !window.OfficeTimeOff.setTasks) return false;
+  return window.OfficeTimeOff.setTasks(a);
+}
+function memberById(id) { var m = null; (members || []).forEach(function (x) { if (x.id === id) m = x; }); return m || { id: id, name: 'Member' }; }
+function fmtDue(due) {
+  if (!due) return '';
+  var p = due.split('-'), d = new Date(+p[0], +p[1] - 1, +p[2]);
+  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+function isOverdue(due) { if (!due) return false; var t = new Date(); var ts = t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2); return due < ts; }
+function myTodoItems() {
+  var out = [];
+  if (!me || !me.id || !state) return out;
+  Docs.docsOf(state.records).forEach(function (d) {
+    if (!d.sign || !Docs.mustSign(d, me.id)) return;
+    var signed = !!Docs.findSig(state.records, d.id, me.id, d.version);
+    out.push({ kind: 'sign', key: 'd' + d.id, title: 'Sign: ' + d.title, sub: signed ? 'Signed' : 'Document' + (d.version > 1 ? ' · updated, please sign again' : ''), done: signed, doc: d });
+  });
+  Docs.bulletinsOf(state.records, false).forEach(function (b) {
+    if (!Docs.isLive(b)) return;
+    var acked = !!Docs.findAck(state.records, b.id, me.id);
+    out.push({ kind: 'ack', key: 'b' + b.id, title: 'Acknowledge: ' + b.title, sub: acked ? 'Acknowledged' : 'Office Announcement', done: acked, ann: b });
+  });
+  tasks().forEach(function (k) {
+    if ((k.assignees || []).indexOf(me.id) < 0) return;
+    var done = !!(k.done && k.done[me.id]);
+    var bits = [];
+    if (k.due) bits.push((isOverdue(k.due) && !done ? 'Overdue · ' : '') + 'Due ' + fmtDue(k.due));
+    bits.push('From ' + memberById(k.by).name);
+    out.push({ kind: 'task', key: 't' + k.id, title: k.title, note: k.note, sub: bits.join(' · '), overdue: isOverdue(k.due) && !done, done: done, task: k });
+  });
+  return out.filter(function (x) { return !x.done; }); // v18: done items leave your list
+}
+function renderTodo() {
+  var ul = $('todo-list'); if (!ul) return;
+  var admin = isAdmin();
+  $('todo-assign').hidden = !admin;
+  ul.textContent = '';
+  if (!me || !me.id) { ul.appendChild(el('li', 'todo-empty', 'Open Office Hub from Trello to see your to-do list.')); return; }
+  var items = myTodoItems(), open = items.filter(function (x) { return !x.done; }).length;
+  if (!items.length) {
+    var em = el('li', 'todo-empty todo-allclear');
+    em.appendChild(el('span', 'todo-allclear-ico', '✓'));
+    em.appendChild(el('strong', null, 'You’re all caught up'));
+    em.appendChild(el('span', null, 'Nothing to sign, acknowledge, or fill out right now. New items will show up here.'));
+    ul.appendChild(em);
+  }
+  items.forEach(function (it) {
+    var li = el('li', 'todo-item' + (it.done ? ' done' : '') + (it.overdue ? ' overdue' : ''));
+    var box = el('span', 'todo-mark tm-' + it.kind);
+    if (it.kind === 'task') {
+      var cb = el('input'); cb.type = 'checkbox'; cb.checked = it.done; cb.setAttribute('aria-label', 'Mark done: ' + it.title);
+      cb.addEventListener('change', function () {
+        var all = tasks(); all.forEach(function (k) { if (k.id === it.task.id) { k.done = k.done || {}; if (cb.checked) k.done[me.id] = new Date().toISOString(); else delete k.done[me.id]; } });
+        tasksSave(all); renderTodo(); toast('Done. Removed from your list.');
+      });
+      box.appendChild(cb);
+    } else {
+      var c = el('span', 'todo-auto' + (it.done ? ' on' : ''), it.done ? '✓' : ''); c.setAttribute('aria-hidden', 'true'); box.appendChild(c);
+    }
+    li.appendChild(box);
+    var body = el('div', 'todo-body');
+    body.appendChild(el('div', 'todo-text', it.title));
+    if (it.note) body.appendChild(el('div', 'todo-note', it.note));
+    body.appendChild(el('div', 'todo-sub' + (it.overdue ? ' red' : ''), it.sub));
+    li.appendChild(body);
+    var acts = el('span', 'todo-acts');
+    if (it.kind === 'sign') {
+      acts.appendChild(textAct('Open', '', function () { openViewer(it.doc); }));
+      if (!it.done) { var sb = el('button', 'ghost sm', 'Sign'); sb.type = 'button'; sb.addEventListener('click', function () { openSign(it.doc.id); }); acts.appendChild(sb); }
+    } else if (it.kind === 'ack') {
+      acts.appendChild(textAct('View', '', function () { showSection('announcements'); }));
+      if (!it.done) { var ab = el('button', 'ghost sm', 'Acknowledge'); ab.type = 'button'; ab.addEventListener('click', function () { acknowledge(it.ann.id, null, ab); }); acts.appendChild(ab); }
+    } else if (it.task.url) {
+      var a = el('a', 'text-act', 'Open link'); a.href = it.task.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; acts.appendChild(a);
+    }
+    li.appendChild(acts);
+    ul.appendChild(li);
+  });
+  text($('todo-count'), open ? open + ' to do' : '');
+  renderAssigned();
+}
+function renderAssigned() {
+  var wrap = $('todo-admin'), ul = $('todo-assigned'); if (!wrap || !ul) return;
+  wrap.hidden = !isAdmin(); if (wrap.hidden) return;
+  ul.textContent = '';
+  var list = tasks();
+  if (!list.length) { ul.appendChild(el('li', 'todo-empty', 'No assigned to-dos. Use “+ Assign to-do” to add one for specific staff.')); return; }
+  list.forEach(function (k) {
+    var li = el('li', 'todo-item assigned');
+    var body = el('div', 'todo-body');
+    body.appendChild(el('div', 'todo-text', k.title));
+    var n = (k.assignees || []).length, d = (k.assignees || []).filter(function (id) { return k.done && k.done[id]; }).length;
+    body.appendChild(el('div', 'todo-sub', d + ' of ' + n + ' done' + (k.due ? ' · Due ' + fmtDue(k.due) : '')));
+    var ppl = el('div', 'todo-people');
+    (k.assignees || []).forEach(function (id) {
+      var ok = !!(k.done && k.done[id]);
+      var chip = el('span', 'todo-person' + (ok ? ' ok' : ''));
+      chip.appendChild(avatarEl(memberById(id), 'todo-av'));
+      chip.appendChild(el('span', null, memberById(id).name + (ok ? ' ✓' : ' · pending')));
+      chip.title = ok ? 'Done ' + new Date(k.done[id]).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Not done yet';
+      ppl.appendChild(chip);
+    });
+    body.appendChild(ppl);
+    li.appendChild(body);
+    var acts = el('span', 'todo-acts');
+    acts.appendChild(textAct('Edit', '', function () { openTaskForm(k.id); }));
+    acts.appendChild(textAct('Delete', 'del', function () { tasksSave(tasks().filter(function (x) { return x.id !== k.id; })); renderTodo(); toast('To-do deleted'); }));
+    li.appendChild(acts);
+    ul.appendChild(li);
+  });
+}
+function openTaskForm(id) {
+  if (!isAdmin()) return;
+  var k = null; tasks().forEach(function (x) { if (x.id === id) k = x; });
+  taskEditId = k ? k.id : null;
+  text($('task-form-title'), k ? 'Edit to-do' : 'Assign a to-do');
+  text($('tk-save'), k ? 'Save' : 'Assign');
+  $('tk-title').value = k ? k.title : ''; $('tk-note').value = k ? (k.note || '') : ''; $('tk-due').value = k ? (k.due || '') : ''; $('tk-url').value = k ? (k.url || '') : '';
+  var box = $('tk-people'); box.textContent = '';
+  (members || []).forEach(function (m) {
+    var lab = el('label', 'check tk-person');
+    var cb = el('input'); cb.type = 'checkbox'; cb.value = m.id; cb.checked = !!(k && k.assignees.indexOf(m.id) >= 0);
+    lab.appendChild(cb); lab.appendChild(avatarEl(m, 'todo-av')); lab.appendChild(el('span', null, m.name || 'Member'));
+    box.appendChild(lab);
+  });
+  text($('task-form-error'), '');
+  $('task-overlay').hidden = false;
+  setTimeout(function () { $('tk-title').focus(); }, 0);
+}
+if ($('task-form')) {
+  $('todo-assign').addEventListener('click', function () { openTaskForm(null); });
+  $('tk-cancel').addEventListener('click', function () { $('task-overlay').hidden = true; });
+  $('task-form').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    var title = $('tk-title').value.trim(), url = $('tk-url').value.trim();
+    var who = Array.prototype.map.call($('tk-people').querySelectorAll('input:checked'), function (x) { return x.value; });
+    if (!title) { text($('task-form-error'), 'Enter the to-do.'); $('tk-title').focus(); return; }
+    if (!who.length) { text($('task-form-error'), 'Pick at least one person.'); return; }
+    if (url) { var nu = Docs.normalizeUrl(url); if (!nu) { text($('task-form-error'), 'Enter a full link that starts with https://'); return; } url = nu; }
+    if (!window.OfficeTimeOff || !window.OfficeTimeOff.loaded()) { text($('task-form-error'), 'Office Hub storage isn’t ready yet. Try again in a moment.'); return; }
+    var all = tasks();
+    if (taskEditId) all.forEach(function (k) { if (k.id === taskEditId) { k.title = title; k.note = $('tk-note').value.trim(); k.due = $('tk-due').value; k.url = url; k.assignees = who; Object.keys(k.done || {}).forEach(function (id) { if (who.indexOf(id) < 0) delete k.done[id]; }); } });
+    else all.unshift({ id: 'tk' + Date.now(), title: title, note: $('tk-note').value.trim(), due: $('tk-due').value, url: url, assignees: who, done: {}, by: me && me.id, created: new Date().toISOString() });
+    tasksSave(all); $('task-overlay').hidden = true; renderTodo();
+    toast(taskEditId ? 'To-do saved' : 'To-do assigned to ' + who.length + (who.length === 1 ? ' person' : ' people'));
+    taskEditId = null;
+  });
+}
+function renderOverviewAnn() {
+  var wrap = $('ov-ann-list'); if (!wrap || !state) return;
+  wrap.textContent = '';
+  var list = Docs.bulletinsOf(state.records, false).filter(function (b) { return !Docs.isScheduled(b); });
+  var live = list.filter(function (b) { return Docs.isLive(b); });
+  var show = (live.length ? live : list).slice(0, 3);
+  if (!show.length) {
+    var empty = el('div', 'empty'); empty.appendChild(el('strong', null, 'No announcements yet'));
+    empty.appendChild(document.createTextNode('When the office posts an announcement, it will show up here.'));
+    wrap.appendChild(empty); return;
+  }
+  show.forEach(function (b) { wrap.appendChild(announcementEl(b)); });
+}
+function renderOverview() {
+  var d = new Date();
+  text($('ov-sub'), (me && me.name ? 'Hi ' + String(me.name).split(/\s+/)[0] + ' · ' : '') + d.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }));
+  var av = $('ov-avail');
+  if (av && window.OfficeTimeOff && window.OfficeTimeOff.availHtml) av.innerHTML = window.OfficeTimeOff.availHtml();
+  renderTodo(); renderAnnouncements(); renderOverviewAnn();
+}
 
 /* ---------- add / edit ---------- */
 function openForm(id) {
@@ -1397,7 +1631,9 @@ t.render(function () {
   }).then(function () {
     if (me) Docs.rememberOpen(t, state.records, me.id);
     renderAll();
-    showSection(Docs.requestedSection());
+    renderSidebarUser(); // signed-in member at the bottom of the sidebar
+    if (window.OfficeTimeOff) window.OfficeTimeOff.ready(); // Time Off: loads office-wide data from Google storage
+    showSection((window.OfficeTimeOff && window.OfficeTimeOff.requestedSection()) || Docs.requestedSection());
     hideLoader();
     maybePromptStaffEmail();
   }).catch(function (err) {

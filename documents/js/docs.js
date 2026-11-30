@@ -34,7 +34,7 @@
   var LIMIT = 4096;          // Trello's per-scope cap
   var CAP = 3900;            // what we allow ourselves (leaves headroom for Trello's wrapper)
   var WARN_RATIO = 0.8;
-  var ASSET_VERSION = '20261129f';
+  var ASSET_VERSION = '20261130a';
   var MAX = { title: 80, url: 300, desc: 140, name: 60, message: 400 };
   var MAX_FULL_ANNOUNCEMENTS = 12; // newest + all still-active keep a full message body
   var TRIMMED_MESSAGE = 80;        // older ended announcements are shortened to this
@@ -706,11 +706,11 @@
         var parts = m[i].split('=');
         if (decodeURIComponent(parts[0] || '') === 'section') {
           var v = decodeURIComponent(parts[1] || '');
-          if (v === 'announcements' || v === 'docs' || v === 'settings') return v;
+          if (v === 'overview' || v === 'announcements' || v === 'docs' || v === 'settings') return v;
         }
       }
     } catch (e) {}
-    return 'announcements';
+    return 'overview';
   }
 
   /* ---------- board alerts (connector) ---------- */
