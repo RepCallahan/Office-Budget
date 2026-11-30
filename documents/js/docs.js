@@ -5,9 +5,10 @@
  *   document:  ["d", id, title, url, description, "YYYY-MM-DD", sign(0|1), category, version, "YYYY-MM-DD updated"]
  *   signature: ["s", docId, memberId, memberName, typedName, "YYYY-MM-DDTHH:MMZ", version]
  *   bulletin / announcement:
- *     ["b", id, title, message, url, "YYYY-MM-DD", active(0|1), authorId, authorName, created("YYYY-MM-DDTHH:MMZ")]
- *     Older records without author/created still load; created falls back to the date.
- *     The stable id + created stamp are what a later Signal sender can key off.
+ *     ["b", id, title, message, url, "YYYY-MM-DD", active(0 ended | 1 live | 2 scheduled),
+ *      authorId, authorName, created, scheduledAt (ISO, America/Chicago), notifyOffice(0|1)]
+ *     Older records without author/created/schedule still load; created falls back to the date.
+ *     The stable id + created stamp are what a later office notification can key off.
  *   ack:        ["k", bulletinId, memberId, memberName, "YYYY-MM-DDTHH:MMZ"]
  * A signature counts only for the document version it was made on. The admin can mark a document
  * "updated", which bumps its version so everyone signs again; older signatures are kept as history
@@ -29,7 +30,7 @@
   var LIMIT = 4096;          // Trello's per-scope cap
   var CAP = 3900;            // what we allow ourselves (leaves headroom for Trello's wrapper)
   var WARN_RATIO = 0.8;
-  var ASSET_VERSION = '20261128f';
+  var ASSET_VERSION = '20261129d';
   var MAX = { title: 80, url: 300, desc: 140, name: 60, message: 400 };
   var MAX_FULL_ANNOUNCEMENTS = 12; // newest + all still-active keep a full message body
   var TRIMMED_MESSAGE = 80;        // older ended announcements are shortened to this
@@ -68,6 +69,78 @@
   }
   function nowStamp() { return new Date().toISOString().slice(0, 16) + 'Z'; }
 
+  var CHICAGO_TZ = 'America/Chicago';
+  var BULLETIN_ENDED = 0;
+  var BULLETIN_LIVE = 1;
+  var BULLETIN_SCHEDULED = 2;
+
+  function tzParts(date, tz) {
+    var dtf = new Intl.DateTimeFormat('en-US', {
+      timeZone: tz, hour12: false,
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit'
+    });
+    var map = {};
+    dtf.formatToParts(date).forEach(function (p) { map[p.type] = p.value; });
+    var hour = Number(map.hour);
+    if (hour === 24) hour = 0;
+    return {
+      year: Number(map.year), month: Number(map.month), day: Number(map.day),
+      hour: hour, minute: Number(map.minute), second: Number(map.second)
+    };
+  }
+  function parseChicagoDateTime(dateStr, timeStr) {
+    var dm = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!dm) return null;
+    var tm = String(timeStr || '00:00').match(/^(\d{1,2}):(\d{2})$/);
+    if (!tm) return null;
+    var y = Number(dm[1]), mo = Number(dm[2]), d = Number(dm[3]);
+    var hh = Number(tm[1]), mm = Number(tm[2]);
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || hh > 23 || mm > 59) return null;
+    var utc = Date.UTC(y, mo - 1, d, hh, mm, 0);
+    var i;
+    for (i = 0; i < 3; i++) {
+      var p = tzParts(new Date(utc), CHICAGO_TZ);
+      var got = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, 0);
+      var want = Date.UTC(y, mo - 1, d, hh, mm, 0);
+      utc += (want - got);
+    }
+    return new Date(utc);
+  }
+  function chicagoYmdHm(date) {
+    var p = tzParts(date, CHICAGO_TZ);
+    function z(n) { return (n < 10 ? '0' : '') + n; }
+    return { date: p.year + '-' + z(p.month) + '-' + z(p.day), time: z(p.hour) + ':' + z(p.minute) };
+  }
+  function formatChicagoStamp(iso) {
+    var d = iso instanceof Date ? iso : new Date(iso);
+    if (isNaN(d.getTime())) return '';
+    var p = tzParts(d, CHICAGO_TZ);
+    var months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var h = p.hour % 12 || 12;
+    var ap = p.hour < 12 ? 'AM' : 'PM';
+    var mi = p.minute < 10 ? '0' + p.minute : String(p.minute);
+    return months[p.month - 1] + ' ' + p.day + ', ' + p.year + ' at ' + h + ':' + mi + ' ' + ap;
+  }
+  function scheduledIsDue(scheduledAt, now) {
+    if (!scheduledAt) return false;
+    var d = new Date(scheduledAt);
+    if (isNaN(d.getTime())) return false;
+    return d.getTime() <= (now ? now.getTime() : Date.now());
+  }
+  function bulletinActiveOf(v) {
+    if (v === 2 || v === '2') return BULLETIN_SCHEDULED;
+    if (v === 0 || v === '0') return BULLETIN_ENDED;
+    var n = Number(v);
+    if (n === 2) return BULLETIN_SCHEDULED;
+    if (n === 0) return BULLETIN_ENDED;
+    return BULLETIN_LIVE;
+  }
+  function isLive(b) { return !!(b && (b.active === true || b.active === BULLETIN_LIVE)); }
+  function isScheduled(b) { return !!(b && (b.active === BULLETIN_SCHEDULED || b.scheduled)); }
+  function isEnded(b) { return !!(b && !isLive(b) && !isScheduled(b)); }
+  function notifyOfficeOf(v) { return (v === 1 || v === '1' || v === true) ? 1 : 0; }
+
   function cleanRecord(r) {
     if (!Array.isArray(r)) return null;
     function str(v) { return String(v == null ? '' : v); }
@@ -84,12 +157,14 @@
       return g;
     }
     if (r[0] === 'b' && r.length >= 6) {
-      var b = ['b', str(r[1]), str(r[2]), str(r[3]), str(r[4]), str(r[5]), Number(r[6]) ? 1 : (r[6] === 0 || r[6] === '0' ? 0 : 1)];
+      var b = ['b', str(r[1]), str(r[2]), str(r[3]), str(r[4]), str(r[5]), bulletinActiveOf(r[6])];
       b.push(str(r[7] || ''));
       b.push(str(r[8] || ''));
       var created = str(r[9] || '');
       if (!created && b[5]) created = b[5] + 'T00:00Z';
       b.push(created);
+      b.push(str(r[10] || ''));
+      b.push(notifyOfficeOf(r[11]));
       return b;
     }
     if (r[0] === 'k' && r.length >= 5) return r.slice(0, 5).map(str);
@@ -237,17 +312,55 @@
     }).catch(function () { return null; });
   }
 
+  function initialsOf(name) {
+    var parts = String(name || '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return '?';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase();
+  }
+  function avatarUrlOf(m) {
+    if (!m) return '';
+    var url = String(m.avatarUrl || m.avatar || m.avatarURL || '');
+    if (url) {
+      if (/trello-members\.s3/.test(url) && !/\.(png|jpe?g|gif|webp)(\?|$)/i.test(url)) {
+        url = url.replace(/\/$/, '') + '/170.png';
+      }
+      return url;
+    }
+    var hash = String(m.avatarHash || '');
+    var id = String(m.id || '');
+    if (hash && id) return 'https://trello-members.s3.amazonaws.com/' + id + '/' + hash + '/170.png';
+    return '';
+  }
+  function memberInfo(m) {
+    if (!m) return null;
+    var name = String(m.fullName || m.name || m.username || '');
+    return {
+      id: String(m.id || ''),
+      name: name,
+      username: String(m.username || ''),
+      initials: String(m.initials || initialsOf(name)),
+      avatarUrl: avatarUrlOf(m)
+    };
+  }
   function whoAmI(t) {
-    return Promise.resolve().then(function () { return t.member('id', 'fullName', 'username'); })
-      .then(function (m) {
-        if (!m || !m.id) return null;
-        return { id: String(m.id), name: String(m.fullName || m.username || ''), username: String(m.username || '') };
-      }).catch(function () { return null; });
+    function fromMember(fields) {
+      return Promise.resolve().then(function () { return t.member.apply(t, fields); })
+        .then(function (m) {
+          if (!m || !m.id) return null;
+          return memberInfo(m);
+        });
+    }
+    return fromMember(['id', 'fullName', 'username', 'avatar', 'initials', 'avatarHash', 'avatarUrl'])
+      .catch(function () { return fromMember(['id', 'fullName', 'username', 'avatar', 'initials']); })
+      .catch(function () { return fromMember(['id', 'fullName', 'username']); })
+      .catch(function () { return null; });
   }
   function boardMembers(t) {
     return Promise.resolve().then(function () { return t.board('members'); })
       .then(function (b) {
-        return ((b && b.members) || []).map(function (m) { return { id: String(m.id), name: String(m.fullName || m.username || '') }; });
+        var list = Array.isArray(b) ? b : ((b && b.members) || []);
+        return list.map(function (m) { return memberInfo(m); }).filter(function (m) { return m && m.id; });
       }).catch(function () { return []; });
   }
 
@@ -337,10 +450,14 @@
   }
 
   function bulletinRecord(o) {
+    o = o || {};
+    var active = bulletinActiveOf(o.active);
+    if (o.scheduled) active = BULLETIN_SCHEDULED;
     return [
       'b', o.id || newId(), o.title, o.message || '', o.url || '',
-      o.date || today(), o.active === 0 ? 0 : 1,
-      o.authorId || '', o.authorName || '', o.created || nowStamp()
+      o.date || today(), active,
+      o.authorId || '', o.authorName || '', o.created || nowStamp(),
+      o.scheduledAt || '', notifyOfficeOf(o.notifyOffice)
     ];
   }
   function ackRecord(bulletinId, member) {
@@ -355,10 +472,12 @@
       if (r[0] !== 'b') return;
       var row = {
         id: r[1], title: r[2], message: r[3], url: r[4], date: r[5],
-        active: r[6] === 1, authorId: r[7] || '', authorName: r[8] || '',
-        created: createdOfBulletin(r), order: i
+        active: bulletinActiveOf(r[6]), authorId: r[7] || '', authorName: r[8] || '',
+        created: createdOfBulletin(r), order: i,
+        scheduledAt: r[10] || '', notifyOffice: notifyOfficeOf(r[11]) === 1,
+        scheduled: bulletinActiveOf(r[6]) === BULLETIN_SCHEDULED
       };
-      if (activeOnly && !row.active) return;
+      if (activeOnly && row.active !== BULLETIN_LIVE) return;
       out.push(row);
     });
     out.sort(function (a, b) {
@@ -376,7 +495,7 @@
   function trimAnnouncementHistory(records) {
     var list = [];
     records.forEach(function (r, i) {
-      if (r[0] === 'b') list.push({ i: i, created: createdOfBulletin(r), active: r[6] === 1 || r[6] === '1', order: i });
+      if (r[0] === 'b') list.push({ i: i, created: createdOfBulletin(r), active: bulletinActiveOf(r[6]) === BULLETIN_LIVE || bulletinActiveOf(r[6]) === BULLETIN_SCHEDULED, order: i });
     });
     list.sort(function (a, b) {
       if (a.created < b.created) return 1;
@@ -415,6 +534,19 @@
     return bulletinsOf(records, true).filter(function (b) {
       return !memberId || !findAck(records, b.id, memberId);
     });
+  }
+  /** Flip due scheduled bulletins to live. Returns the ids that changed. */
+  function promoteDueScheduled(records, now) {
+    now = now || new Date();
+    var ids = [];
+    (records || []).forEach(function (r) {
+      if (r[0] !== 'b') return;
+      if (bulletinActiveOf(r[6]) !== BULLETIN_SCHEDULED) return;
+      if (!scheduledIsDue(r[10], now)) return;
+      r[6] = BULLETIN_LIVE;
+      ids.push(r[1]);
+    });
+    return ids;
   }
   /** Remove an announcement and all of its acknowledgements. */
   function removeAnnouncement(records, id) {
@@ -847,12 +979,18 @@
   }
 
 
-  function shouldQueueSignal(isNew, sendChecked) {
+  // Notify office: same Apps Script POST that today triggers sendBulletinEmail_
+  // (inside handleHubAnnouncement_). Payload is email-only in intent
+  // (notifyOffice: true, sendSignal: false). The live script still queues
+  // Signal until it is updated at real publish time.
+  function shouldNotifyOffice(isNew, sendChecked) {
     return !!(isNew && sendChecked);
   }
-  function signalAnnouncementBody(key, item) {
+  function officeNotifyBody(key, item) {
     return JSON.stringify({
       mode: 'hubAnnouncement',
+      notifyOffice: true,
+      sendSignal: false,
       key: String(key || ''),
       id: String(item && item.id || ''),
       title: String(item && item.title || ''),
@@ -860,11 +998,36 @@
       url: String(item && item.url || '')
     });
   }
-  function postSignalAnnouncement(url, key, item, opts) {
+  function officeScheduleBody(key, item) {
+    return JSON.stringify({
+      mode: 'hubSchedule',
+      notifyOffice: !!(item && item.notifyOffice),
+      sendSignal: false,
+      key: String(key || ''),
+      id: String(item && item.id || ''),
+      title: String(item && item.title || ''),
+      message: String(item && item.message || ''),
+      url: String(item && item.url || ''),
+      scheduledAt: String(item && item.scheduledAt || '')
+    });
+  }
+  function officeScheduleCancelBody(key, item) {
+    return JSON.stringify({
+      mode: 'hubScheduleCancel',
+      notifyOffice: false,
+      sendSignal: false,
+      key: String(key || ''),
+      id: String(item && item.id || '')
+    });
+  }
+  function postOfficeNotification(url, key, item, opts) {
     opts = opts || {};
     url = String(url || '');
     if (!url || !key || !item || !item.id) return false;
-    var body = signalAnnouncementBody(key, item);
+    var body;
+    if (item.mode === 'hubSchedule') body = officeScheduleBody(key, item);
+    else if (item.mode === 'hubScheduleCancel') body = officeScheduleCancelBody(key, item);
+    else body = officeNotifyBody(key, item);
     try {
       if (typeof opts.sendBeacon === 'function') {
         var blob = typeof opts.Blob === 'function'
@@ -916,8 +1079,15 @@
     pendingDocs: pendingDocs, alertForMember: alertForMember, maybeAlert: maybeAlert,
     rememberOpen: rememberOpen, actionCount: actionCount, buttonTextFor: buttonTextFor,
     bulletinAlertMessage: bulletinAlertMessage, openBulletinModal: openBulletinModal,
-    shouldQueueSignal: shouldQueueSignal, signalAnnouncementBody: signalAnnouncementBody,
-    postSignalAnnouncement: postSignalAnnouncement,
+    shouldNotifyOffice: shouldNotifyOffice, officeNotifyBody: officeNotifyBody,
+    officeScheduleBody: officeScheduleBody, officeScheduleCancelBody: officeScheduleCancelBody,
+    postOfficeNotification: postOfficeNotification,
+    initialsOf: initialsOf, avatarUrlOf: avatarUrlOf, memberInfo: memberInfo,
+    parseChicagoDateTime: parseChicagoDateTime, formatChicagoStamp: formatChicagoStamp,
+    chicagoYmdHm: chicagoYmdHm, scheduledIsDue: scheduledIsDue, promoteDueScheduled: promoteDueScheduled,
+    bulletinActiveOf: bulletinActiveOf, isLive: isLive, isScheduled: isScheduled, isEnded: isEnded,
+    BULLETIN_ENDED: BULLETIN_ENDED, BULLETIN_LIVE: BULLETIN_LIVE, BULLETIN_SCHEDULED: BULLETIN_SCHEDULED,
+    CHICAGO_TZ: CHICAGO_TZ,
     resetBulletinModalState: resetBulletinModalState, bulletinPopupUrl: bulletinPopupUrl
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.Docs;

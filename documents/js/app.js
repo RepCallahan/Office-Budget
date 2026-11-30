@@ -4,7 +4,7 @@ var t = TrelloPowerUp.iframe();
 
 var state = null;      // { records, admin, cardIds, ... }
 var me = null;         // { id, name, username } or null
-var members = [];      // board members (used for the admin's "not yet signed" list)
+var members = [];      // board members (avatars, signed-by, and admin ack lists)
 var canWrite = true;
 var store = Docs.createStore(t, {
   canWrite: function () { return canWrite; },
@@ -28,6 +28,60 @@ function el(tag, cls, s) {
   return n;
 }
 function isAdmin() { return Docs.isAdmin(me, state && state.admin); }
+
+function findMember(id, name) {
+  var i, m;
+  if (id) {
+    for (i = 0; i < members.length; i++) if (members[i].id === id) return members[i];
+  }
+  if (name) {
+    var want = String(name).toLowerCase();
+    for (i = 0; i < members.length; i++) if (String(members[i].name || '').toLowerCase() === want) return members[i];
+  }
+  return null;
+}
+function avatarColor(key) {
+  var colors = ['#1b365d', '#2a4a73', '#0f4c5c', '#2f5d50', '#3d4e6b'];
+  var s = String(key || ''), n = 0, i;
+  for (i = 0; i < s.length; i++) n = ((n * 31) + s.charCodeAt(i)) >>> 0;
+  return colors[n % colors.length];
+}
+function avatarEl(person, cls) {
+  person = person || {};
+  var id = person.id || person.memberId || '';
+  var name = person.name || person.memberName || person.fullName || '';
+  var m = findMember(id, name) || {};
+  var url = person.avatarUrl || m.avatarUrl || '';
+  var initials = person.initials || m.initials || Docs.initialsOf(name || m.name || '');
+  var label = name || m.name || '';
+  var wrap = el('span', 'avatar-wrap' + (cls ? ' ' + cls : ''));
+  function fallback() {
+    var s = el('span', 'avatar avatar-fallback', initials || '?');
+    s.style.background = avatarColor(id || label);
+    if (label) { s.title = label; s.setAttribute('aria-label', label); }
+    else s.setAttribute('aria-hidden', 'true');
+    return s;
+  }
+  if (url) {
+    var img = el('img', 'avatar');
+    img.src = url;
+    img.alt = label;
+    if (label) img.title = label;
+    img.addEventListener('error', function () {
+      if (img.parentNode) img.parentNode.replaceChild(fallback(), img);
+    });
+    wrap.appendChild(img);
+  } else {
+    wrap.appendChild(fallback());
+  }
+  return wrap;
+}
+function textAct(label, cls, onClick) {
+  var b = el('button', 'text-act' + (cls ? ' ' + cls : ''), label);
+  b.type = 'button';
+  b.addEventListener('click', onClick);
+  return b;
+}
 
 function submitBtn(event) {
   var form = event && event.target;
@@ -203,40 +257,33 @@ function sigLine(s, showTyped) {
   return line;
 }
 
-function adminPanel(d) {
+function signerAvatars(d) {
   var current = Docs.sigsOf(state.records, d.id, d.version);
-  var all = Docs.sigsOf(state.records, d.id);
-  var det = el('details', 'sigs');
-  var sum = el('summary', null, 'Signatures: ' + current.length + ' signed on version ' + d.version);
-  sum.appendChild(el('span', 'admin-tag', 'only you can see this'));
-  det.appendChild(sum);
-
-  det.appendChild(el('h3', null, 'Signed by'));
-  if (!current.length) det.appendChild(el('div', 'none', 'No one has signed this version yet.'));
-  else {
-    var ul = el('ul');
-    current.forEach(function (s) { ul.appendChild(el('li', null, sigLine(s, true))); });
-    det.appendChild(ul);
-  }
-  if (members.length) {
-    var signedIds = {};
-    current.forEach(function (s) { signedIds[s.memberId] = true; });
-    var pending = members.filter(function (m) { return !signedIds[m.id] && !(me && m.id === me.id); }).map(function (m) { return m.name; });
-    det.appendChild(el('h3', null, 'Not yet signed'));
-    det.appendChild(el('div', pending.length ? 'none' : null, pending.length ? pending.join(', ') : 'Everyone on the board has signed.'));
-  }
-  var past = all.filter(function (s) { return s.version !== d.version; });
-  if (past.length) {
-    det.appendChild(el('h3', null, 'History (earlier versions)'));
-    var versions = {};
-    past.forEach(function (s) { (versions[s.version] = versions[s.version] || []).push(s); });
-    Object.keys(versions).sort(function (a, b) { return Number(b) - Number(a); }).forEach(function (v) {
-      var u = el('ul');
-      versions[v].forEach(function (s) { u.appendChild(el('li', null, 'Version ' + v + ': ' + sigLine(s, true))); });
-      det.appendChild(u);
-    });
-  }
-  return det;
+  if (!current.length) return null;
+  var row = el('div', 'sig-avatars');
+  current.forEach(function (s) {
+    var who = s.memberName || s.typed || 'Someone';
+    var when = fmtStampTime(s.at);
+    var tip = who + ' signed: ' + when;
+    var item = el('div', 'sig-person');
+    item.title = tip;
+    item.setAttribute('data-tip', tip);
+    item.setAttribute('tabindex', '0');
+    item.setAttribute('aria-label', tip);
+    item.appendChild(avatarEl({ id: s.memberId, name: s.memberName || s.typed }));
+    item.querySelectorAll('[title]').forEach(function (n) { n.removeAttribute('title'); });
+    var mark = el('span', 'ack-check', '✓');
+    mark.setAttribute('aria-hidden', 'true');
+    item.appendChild(mark);
+    var tipEl = el('span', 'sig-tip');
+    tipEl.setAttribute('aria-hidden', 'true');
+    tipEl.appendChild(document.createTextNode(who + ' signed:'));
+    tipEl.appendChild(el('br'));
+    tipEl.appendChild(document.createTextNode(when));
+    item.appendChild(tipEl);
+    row.appendChild(item);
+  });
+  return row;
 }
 
 function entry(d) {
@@ -252,6 +299,10 @@ function entry(d) {
   var meta = 'Added ' + fmtDate(d.date);
   if (d.updated) meta += ' · Updated ' + fmtDate(d.updated);
   main.appendChild(el('div', 'e-meta', meta));
+  if (d.sign && isAdmin()) {
+    var av = signerAvatars(d);
+    if (av) main.appendChild(av);
+  }
   top.appendChild(main);
 
   var side = el('div', 'e-side');
@@ -285,7 +336,6 @@ function entry(d) {
   side.appendChild(icons);
   top.appendChild(side);
   box.appendChild(top);
-  if (d.sign && isAdmin()) box.appendChild(adminPanel(d));
   return box;
 }
 
@@ -535,7 +585,7 @@ function askDeleteAnnouncement(id) {
   confirmKind = 'ann';
   deleteId = id;
   text($('confirm-title'), 'Delete this announcement?');
-  text($('confirm-text'), '“' + b.title + '” will be removed for everyone on this board, along with who has acknowledged it' + (b.active ? '. It will also stop popping up' : '') + '. This cannot be undone.');
+  text($('confirm-text'), '“' + b.title + '” will be removed for everyone on this board, along with who has acknowledged it' + (Docs.isLive(b) ? '. It will also stop popping up' : (Docs.isScheduled(b) ? '. It will not be posted.' : '')) + '. This cannot be undone.');
   $('confirm-overlay').hidden = false;
 }
 $('c-cancel').addEventListener('click', function () { $('confirm-overlay').hidden = true; deleteId = null; });
@@ -555,6 +605,7 @@ $('c-ok').addEventListener('click', function () {
     return recs.filter(function (r) { return !((r[0] === 'd' && r[1] === id) || (r[0] === 's' && r[1] === id)); });
   }).then(function (s) {
     $('confirm-overlay').hidden = true; deleteId = null; refresh(s); toast(problem || 'Deleted');
+    if (kind === 'ann') cancelScheduledAnnouncement(id);
   })).catch(function (err) { $('confirm-overlay').hidden = true; toast(Docs.saveErrorMessage(err)); });
 });
 
@@ -580,18 +631,18 @@ var skipPop = false;
 var popShown = false;
 
 function renderBulletins() {
+  /* Announcements stay on the Announcements page (and the board popup).
+     Do not paint banners on All Documents. */
   var wrap = $('bulletin-banners');
-  if (!wrap) return;
-  wrap.textContent = '';
-  $('btn-bulletin').hidden = !isAdmin();
+  if (wrap) wrap.textContent = '';
+  if ($('btn-bulletin')) $('btn-bulletin').hidden = !isAdmin();
   var list = me ? Docs.unackedBulletins(state.records, me.id) : [];
-  list.forEach(function (b) { wrap.appendChild(bannerEl(b)); });
   if (!skipPop && !popShown && list.length) { popShown = true; openBulletinPop(list); }
 }
 
 function bannerEl(b) {
   var box = el('div', 'bulletin-banner');
-  box.appendChild(el('p', 'bb-kicker', 'Office Bulletin'));
+  box.appendChild(el('p', 'bb-kicker', 'Office Announcement'));
   box.appendChild(el('h3', null, b.title));
   if (b.message) box.appendChild(el('div', 'bb-msg', b.message));
   var acts = el('div', 'bb-actions');
@@ -654,19 +705,47 @@ function acknowledge(id, then, btn) {
 }
 
 
-function queueSignalAnnouncement(item) {
+function postToOfficeScript(item) {
   function go(url, key) {
     if (!url || !key || !item || !item.id) return;
     var opts = {};
     if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') opts.sendBeacon = navigator.sendBeacon.bind(navigator);
     if (typeof fetch === 'function') opts.fetch = fetch;
     if (typeof Blob === 'function') opts.Blob = Blob;
-    Docs.postSignalAnnouncement(url, key, item, opts);
+    Docs.postOfficeNotification(url, key, item, opts);
   }
   if (typeof OfficeCloud === 'undefined' || typeof OfficeCloud.getConfig !== 'function') return;
   OfficeCloud.getConfig(t).then(function (cfg) {
     if (cfg && OfficeCloud.isOn(cfg)) go(cfg.u, cfg.s);
   }).catch(function () {});
+}
+function notifyOfficeAnnouncement(item) {
+  item = item || {};
+  item.mode = 'hubAnnouncement';
+  postToOfficeScript(item);
+}
+function scheduleOfficeAnnouncement(item) {
+  item = item || {};
+  item.mode = 'hubSchedule';
+  postToOfficeScript(item);
+}
+function cancelScheduledAnnouncement(id) {
+  if (!id) return;
+  postToOfficeScript({ id: id, mode: 'hubScheduleCancel' });
+}
+function readScheduleFields() {
+  var dateEl = $('b-date');
+  var timeEl = $('b-time');
+  var dateStr = dateEl ? String(dateEl.value || '').trim() : '';
+  var timeStr = timeEl ? String(timeEl.value || '').trim() : '';
+  if (!dateStr && !timeStr) return { ok: true, scheduledAt: '', date: null };
+  if (!dateStr || !timeStr) return { ok: false, error: 'Enter both a date and a time, or leave both blank to post now.' };
+  var when = Docs.parseChicagoDateTime(dateStr, timeStr);
+  if (!when) return { ok: false, error: 'That date or time is not valid.' };
+  if (when.getTime() <= Date.now() + 30000) {
+    return { ok: false, error: 'That time has already passed. Leave the date and time blank to post now, or pick a later time.' };
+  }
+  return { ok: true, scheduledAt: when.toISOString(), date: when };
 }
 
 function openBullForm(id) {
@@ -674,12 +753,23 @@ function openBullForm(id) {
   bulletinEditId = id || null;
   var b = null;
   if (id) Docs.bulletinsOf(state.records).forEach(function (x) { if (x.id === id) b = x; });
+  var scheduled = !!(b && Docs.isScheduled(b));
+  var live = !!(b && Docs.isLive(b));
   text($('bull-form-title'), b ? 'Edit announcement' : 'Post announcement');
   $('b-title').value = b ? b.title : '';
   $('b-msg').value = b ? b.message : '';
   $('b-url').value = b ? b.url : '';
-  if ($('b-send-signal-wrap')) $('b-send-signal-wrap').hidden = !!id;
-  if ($('b-send-signal')) $('b-send-signal').checked = true;
+  if ($('b-notify-office-wrap')) $('b-notify-office-wrap').hidden = !!(id && !scheduled);
+  if ($('b-notify-office')) $('b-notify-office').checked = b ? (b.notifyOffice !== false) : true;
+  if ($('b-sched-wrap')) $('b-sched-wrap').hidden = live;
+  if ($('b-date')) $('b-date').value = '';
+  if ($('b-time')) $('b-time').value = '';
+  if (scheduled && b.scheduledAt) {
+    var parts = Docs.chicagoYmdHm(new Date(b.scheduledAt));
+    if ($('b-date')) $('b-date').value = parts.date;
+    if ($('b-time')) $('b-time').value = parts.time;
+  }
+  if ($('b-post-now')) $('b-post-now').hidden = !scheduled;
   text($('bull-form-error'), '');
   $('bull-form').querySelector('button[type=submit]').textContent = b ? 'Save' : 'Post';
   $('bull-form-overlay').hidden = false;
@@ -688,48 +778,93 @@ function openBullForm(id) {
 function closeBullForm() { $('bull-form-overlay').hidden = true; bulletinEditId = null; }
 $('btn-bulletin').addEventListener('click', function () { if (guardWrite()) openBullForm(null); });
 $('b-cancel').addEventListener('click', closeBullForm);
-$('bull-form').addEventListener('submit', function (e) {
-  e.preventDefault();
-  var btn = submitBtn(e);
-  if (isBusy(btn)) return;
-  if (!guardWrite() || !isAdmin()) return;
+function readBulletinForm() {
   var title = $('b-title').value.trim();
-  if (!title) { text($('bull-form-error'), 'Please enter a title.'); return; }
+  if (!title) return { error: 'Please enter a title.' };
   var message = $('b-msg').value.trim();
-  if (!message) { text($('bull-form-error'), 'Please enter a message.'); return; }
-  if (message.length > Docs.MAX.message) { text($('bull-form-error'), 'That message is too long.'); return; }
+  if (!message) return { error: 'Please enter a message.' };
+  if (message.length > Docs.MAX.message) return { error: 'That message is too long.' };
   var url = $('b-url').value.trim();
   if (url) {
     var u = Docs.normalizeUrl(url);
-    if (u.error) { text($('bull-form-error'), u.error); return; }
+    if (u.error) return { error: u.error };
     url = u.url;
   }
+  return { title: title, message: message, url: url };
+}
+function saveBulletin(opts) {
+  opts = opts || {};
+  var parsed = readBulletinForm();
+  if (parsed.error) { text($('bull-form-error'), parsed.error); return; }
   var id = bulletinEditId;
-  var sendToSignal = !id && (!$('b-send-signal') || $('b-send-signal').checked);
+  var existing = null;
+  if (id) Docs.bulletinsOf(state.records).forEach(function (x) { if (x.id === id) existing = x; });
+  var notifyOffice = existing && Docs.isLive(existing)
+    ? !!existing.notifyOffice
+    : (!$('b-notify-office') || $('b-notify-office').checked);
+  var scheduledAt = '';
+  var active = Docs.BULLETIN_LIVE;
+  if (existing && Docs.isLive(existing) && !opts.postNow) {
+    active = Docs.BULLETIN_LIVE;
+    scheduledAt = existing.scheduledAt || '';
+  } else if (opts.postNow) {
+    active = Docs.BULLETIN_LIVE;
+    scheduledAt = '';
+  } else {
+    var sched = readScheduleFields();
+    if (!sched.ok) { text($('bull-form-error'), sched.error); return; }
+    if (sched.scheduledAt) {
+      active = Docs.BULLETIN_SCHEDULED;
+      scheduledAt = sched.scheduledAt;
+    }
+  }
+  var btn = opts.btn;
+  if (btn && isBusy(btn)) return;
+  if (!guardWrite() || !isAdmin()) return;
   var queued = null;
+  var wasScheduled = !!(existing && Docs.isScheduled(existing));
   withDots(btn, Docs.mutate(t, function (recs) {
     if (id) {
       var at = -1;
       recs.forEach(function (r, k) { if (r[0] === 'b' && r[1] === id) at = k; });
       if (at < 0) return null;
       recs[at] = Docs.bulletinRecord({
-        id: id, title: title, message: message, url: url,
-        date: recs[at][5], active: recs[at][6],
-        authorId: recs[at][7], authorName: recs[at][8], created: recs[at][9]
+        id: id, title: parsed.title, message: parsed.message, url: parsed.url,
+        date: recs[at][5], active: active,
+        authorId: recs[at][7], authorName: recs[at][8], created: recs[at][9],
+        scheduledAt: scheduledAt, notifyOffice: notifyOffice
       });
+      queued = { id: id, title: parsed.title, message: parsed.message, url: parsed.url, scheduledAt: scheduledAt, notifyOffice: notifyOffice };
     } else {
       var rec = Docs.bulletinRecord({
-        title: title, message: message, url: url, active: 1,
-        authorId: me && me.id, authorName: me && me.name
+        title: parsed.title, message: parsed.message, url: parsed.url, active: active,
+        authorId: me && me.id, authorName: me && me.name,
+        scheduledAt: scheduledAt, notifyOffice: notifyOffice
       });
-      queued = { id: rec[1], title: rec[2], message: rec[3], url: rec[4] };
+      queued = { id: rec[1], title: rec[2], message: rec[3], url: rec[4], scheduledAt: scheduledAt, notifyOffice: notifyOffice };
       recs.push(rec);
     }
     return recs;
   }).then(function (s) {
-    closeBullForm(); skipPop = false; popShown = false; refresh(s); toast(id ? 'Saved' : 'Announcement posted');
-    if (Docs.shouldQueueSignal(!id, sendToSignal) && queued) queueSignalAnnouncement(queued);
+    closeBullForm();
+    if (active === Docs.BULLETIN_LIVE) { skipPop = false; popShown = false; }
+    refresh(s);
+    if (active === Docs.BULLETIN_SCHEDULED) {
+      toast(id ? 'Schedule saved' : 'Announcement scheduled');
+      if (queued) scheduleOfficeAnnouncement(queued);
+    } else {
+      toast(opts.postNow ? 'Announcement posted' : (id ? 'Saved' : 'Announcement posted'));
+      if (wasScheduled) cancelScheduledAnnouncement(queued && queued.id);
+      if (notifyOffice && queued && (opts.postNow || !id || wasScheduled)) notifyOfficeAnnouncement(queued);
+    }
   })).catch(function (err) { text($('bull-form-error'), Docs.saveErrorMessage(err)); });
+}
+$('bull-form').addEventListener('submit', function (e) {
+  e.preventDefault();
+  saveBulletin({ btn: submitBtn(e) });
+});
+if ($('b-post-now')) $('b-post-now').addEventListener('click', function () {
+  saveBulletin({ btn: $('b-post-now'), postNow: true });
 });
 
 function endBulletin(id, btn) {
@@ -737,14 +872,39 @@ function endBulletin(id, btn) {
   if (isBusy(btn)) return;
   withDots(btn, Docs.mutate(t, function (recs) {
     recs.forEach(function (r, k) {
-      if (r[0] === 'b' && r[1] === id) recs[k] = Docs.bulletinRecord({
-        id: r[1], title: r[2], message: r[3], url: r[4], date: r[5], active: 0,
-        authorId: r[7], authorName: r[8], created: r[9]
-      });
+      if (r[0] === 'b' && r[1] === id && Docs.bulletinActiveOf(r[6]) === Docs.BULLETIN_LIVE) {
+        recs[k] = Docs.bulletinRecord({
+          id: r[1], title: r[2], message: r[3], url: r[4], date: r[5], active: 0,
+          authorId: r[7], authorName: r[8], created: r[9],
+          scheduledAt: r[10] || '', notifyOffice: r[11]
+        });
+      }
     });
     return recs;
   }).then(function (s) { refresh(s); toast('Announcement ended'); })
     ).catch(function (err) { toast(Docs.saveErrorMessage(err)); });
+}
+function postScheduledNow(id, btn) {
+  if (!isAdmin() || !guardWrite()) return;
+  if (btn && isBusy(btn)) return;
+  var queued = null;
+  withDots(btn, Docs.mutate(t, function (recs) {
+    recs.forEach(function (r, k) {
+      if (r[0] === 'b' && r[1] === id && Docs.bulletinActiveOf(r[6]) === Docs.BULLETIN_SCHEDULED) {
+        recs[k] = Docs.bulletinRecord({
+          id: r[1], title: r[2], message: r[3], url: r[4], date: r[5], active: 1,
+          authorId: r[7], authorName: r[8], created: r[9],
+          scheduledAt: '', notifyOffice: r[11]
+        });
+        queued = { id: r[1], title: r[2], message: r[3], url: r[4], notifyOffice: !!r[11] };
+      }
+    });
+    return recs;
+  }).then(function (s) {
+    skipPop = false; popShown = false; refresh(s); toast('Announcement posted');
+    cancelScheduledAnnouncement(id);
+    if (queued && queued.notifyOffice) notifyOfficeAnnouncement(queued);
+  })).catch(function (err) { toast(Docs.saveErrorMessage(err)); });
 }
 
 function renderAnnouncements() {
@@ -759,6 +919,7 @@ function renderAnnouncements() {
   if (!wrap) return;
   wrap.textContent = '';
   var list = Docs.bulletinsOf(state.records, false);
+  if (!isAdmin()) list = list.filter(function (b) { return !Docs.isScheduled(b); });
   if (!list.length) {
     var empty = el('div', 'empty');
     empty.appendChild(el('strong', null, 'No announcements yet'));
@@ -771,9 +932,29 @@ function renderAnnouncements() {
 
 function announcementEl(b) {
   var acked = me ? Docs.findAck(state.records, b.id, me.id) : null;
-  var box = el('div', 'ann-card' + (b.active ? '' : ' ended') + (b.active && me && !acked ? ' needs-ack' : ''));
+  var live = Docs.isLive(b);
+  var scheduled = Docs.isScheduled(b);
+  var box = el('div', 'ann-card' + (scheduled ? ' scheduled' : (live ? '' : ' ended')) + (live && me && !acked ? ' needs-ack' : ''));
   var top = el('div', 'ann-top');
-  top.appendChild(el('p', 'bb-kicker', b.active ? 'Office Bulletin' : 'Ended'));
+  var kick = el('div', 'ann-kicker-row');
+  kick.appendChild(avatarEl({ id: b.authorId, name: b.authorName }, 'poster-avatar'));
+  kick.appendChild(el('p', 'bb-kicker', scheduled ? 'Scheduled' : (live ? 'Office Announcement' : 'Ended')));
+  top.appendChild(kick);
+  if (isAdmin()) {
+    var adminActs = el('div', 'ann-admin-acts');
+    if (live && me && !acked) {
+      adminActs.appendChild(textAct('Acknowledge', '', function (ev) { acknowledge(b.id, null, ev.currentTarget); }));
+    }
+    if (live) {
+      adminActs.appendChild(textAct('Edit', '', function () { openBullForm(b.id); }));
+      adminActs.appendChild(textAct('End', 'del', function (ev) { endBulletin(b.id, ev.currentTarget); }));
+    } else if (scheduled) {
+      adminActs.appendChild(textAct('Edit', '', function () { openBullForm(b.id); }));
+      adminActs.appendChild(textAct('Post now', '', function (ev) { postScheduledNow(b.id, ev.currentTarget); }));
+    }
+    adminActs.appendChild(textAct('Delete', 'del', function () { askDeleteAnnouncement(b.id); }));
+    top.appendChild(adminActs);
+  }
   box.appendChild(top);
   box.appendChild(el('h3', null, b.title));
   if (b.message) box.appendChild(el('div', 'bb-msg', b.message));
@@ -782,13 +963,16 @@ function announcementEl(b) {
   var who = b.authorName || '';
   meta.textContent = who ? (when + ' · ' + who) : when;
   box.appendChild(meta);
+  if (scheduled && b.scheduledAt) {
+    box.appendChild(el('p', 'ann-sched', 'Scheduled for ' + Docs.formatChicagoStamp(b.scheduledAt) + ' (US Central)'));
+  }
   var acts = el('div', 'bb-actions');
-  if (b.url) {
+  if (b.url && !scheduled) {
     var a = el('a', 'primary', 'Click here');
     a.href = b.url; a.target = '_blank'; a.rel = 'noopener noreferrer';
     acts.appendChild(a);
   }
-  if (b.active && me && !acked) {
+  if (!isAdmin() && live && me && !acked) {
     var ack = el('button', 'ghost', 'Acknowledge');
     ack.type = 'button';
     ack.addEventListener('click', function () { acknowledge(b.id, null, ack); });
@@ -796,35 +980,27 @@ function announcementEl(b) {
   } else if (acked && !isAdmin()) {
     box.appendChild(el('p', 'ann-acked', 'You acknowledged on ' + fmtStampTime(acked.at)));
   }
-  if (isAdmin()) {
-    if (b.active) {
-      var ed = el('button', 'ghost', 'Edit'); ed.type = 'button';
-      ed.addEventListener('click', function () { openBullForm(b.id); });
-      var en = el('button', 'danger', 'End'); en.type = 'button';
-      en.addEventListener('click', function () { endBulletin(b.id, en); });
-      acts.appendChild(ed); acts.appendChild(en);
-    }
-    var del = el('button', 'danger', 'Delete'); del.type = 'button';
-    del.addEventListener('click', function () { askDeleteAnnouncement(b.id); });
-    acts.appendChild(del);
-  }
   if (acts.childNodes.length) box.appendChild(acts);
-  if (isAdmin()) {
+  if (isAdmin() && !scheduled) {
     var ad = el('div', 'acks');
     var acks = Docs.acksOf(state.records, b.id);
     ad.appendChild(el('h4', null, 'Acknowledged by'));
-    if (!acks.length) ad.appendChild(el('div', 'none', 'No one has acknowledged this yet.'));
+    if (!acks.length) ad.appendChild(el('div', 'none quiet', 'No one has acknowledged this yet.'));
     else {
-      var ul = el('ul');
-      acks.forEach(function (k) { ul.appendChild(el('li', null, (k.memberName || 'Someone') + ', ' + fmtStampTime(k.at))); });
-      ad.appendChild(ul);
-    }
-    if (members.length && b.active) {
-      var done = {};
-      acks.forEach(function (k) { done[k.memberId] = true; });
-      var pending = members.filter(function (m) { return !done[m.id]; }).map(function (m) { return m.name; });
-      ad.appendChild(el('h4', null, 'Not yet acknowledged'));
-      ad.appendChild(el('div', pending.length ? 'none' : null, pending.length ? pending.join(', ') : 'Everyone on the board has acknowledged this.'));
+      var row = el('div', 'ack-avatars');
+      acks.forEach(function (k) {
+        var item = el('div', 'ack-person');
+        var tip = (k.memberName || 'Someone') + ', ' + fmtStampTime(k.at);
+        item.title = tip;
+        item.appendChild(avatarEl({ id: k.memberId, name: k.memberName }));
+        var mark = el('span', 'ack-check', '✓');
+        mark.setAttribute('aria-hidden', 'true');
+        item.appendChild(mark);
+        var sr = el('span', 'sr-only', tip);
+        item.appendChild(sr);
+        row.appendChild(item);
+      });
+      ad.appendChild(row);
     }
     box.appendChild(ad);
   }
@@ -854,8 +1030,8 @@ $('cloud-form').addEventListener('submit', function (e) {
 t.render(function () {
   canWrite = typeof t.memberCanWriteToModel === 'function' ? t.memberCanWriteToModel('board') : true;
   renderChips();
-  return Promise.all([store.load(), Docs.whoAmI(t)]).then(function (res) {
-    state = res[0]; me = res[1];
+  return Promise.all([store.load(), Docs.whoAmI(t), Docs.boardMembers(t)]).then(function (res) {
+    state = res[0]; me = res[1]; members = res[2] || [];
     text($('ver'), Docs.ASSET_VERSION);
     var first = Promise.resolve();
     // The first time Calvin (name contains "Callahan") opens the app, remember him as the admin.
@@ -865,11 +1041,28 @@ t.render(function () {
     }
     return first;
   }).then(function () {
+    var due = Docs.promoteDueScheduled(state.records || []);
+    if (due.length && canWrite) {
+      var released = due.map(function (id) {
+        var found = null;
+        Docs.bulletinsOf(state.records, false).forEach(function (b) { if (b.id === id) found = b; });
+        return found;
+      }).filter(Boolean);
+      return Docs.mutate(t, function (recs) {
+        Docs.promoteDueScheduled(recs);
+        return recs;
+      }).then(function (s) {
+        state = s;
+        released.forEach(function (b) {
+          if (b.notifyOffice) notifyOfficeAnnouncement(b);
+        });
+      }).catch(function () {});
+    }
+  }).then(function () {
     if (me) Docs.rememberOpen(t, state.records, me.id);
     renderAll();
     showSection(Docs.requestedSection());
     hideLoader();
-    if (isAdmin()) return Docs.boardMembers(t).then(function (m) { members = m; renderAll(); });
   }).catch(function (err) {
     hideLoader();
     showBanner(err && err.cloud ? Docs.saveErrorMessage(err) : 'Could not load documents. Close and reopen this window.');

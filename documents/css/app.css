@@ -255,3 +255,104 @@ textarea:focus { border-color: var(--navy); box-shadow: 0 0 0 3px var(--navy-sof
   .viewer-bar { flex-wrap: wrap; }
   .viewer-bar h1 { flex-basis: 100%; order: -1; }
 }
+
+/* v7: small text links on admin announcement cards */
+.text-act {
+  appearance: none;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0;
+  margin: 0;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  line-height: 1.2;
+  letter-spacing: 0;
+  color: var(--muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border-radius: 0;
+  width: auto;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+}
+.text-act:hover,
+.text-act:focus,
+.text-act:focus-visible {
+  background: transparent !important;
+  color: var(--navy);
+  text-decoration: underline;
+  outline: none;
+}
+.text-act.del { color: var(--red); }
+.text-act.del:hover,
+.text-act.del:focus,
+.text-act.del:focus-visible {
+  background: transparent !important;
+  color: var(--red);
+  text-decoration: underline;
+}
+.text-act.is-saving { text-decoration: none; cursor: default; }
+.text-act .saving-dots { color: currentColor; }
+
+.ann-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.ann-kicker-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ann-admin-acts { display: flex; align-items: center; gap: 12px; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; }
+
+.avatar-wrap { display: inline-flex; flex: 0 0 auto; line-height: 0; }
+.avatar {
+  width: 28px; height: 28px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  object-fit: cover; flex: 0 0 auto;
+  color: #fff; font-size: 10px; font-weight: 700; letter-spacing: .02em;
+  background: var(--navy); line-height: 1;
+}
+.poster-avatar .avatar { width: 28px; height: 28px; }
+
+.ack-avatars { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.ack-person { display: inline-flex; align-items: center; gap: 4px; }
+.ack-person .avatar { width: 32px; height: 32px; font-size: 11px; }
+.ack-check {
+  width: 16px; height: 16px; border-radius: 50%;
+  background: var(--green); color: #fff;
+  font-size: 10px; font-weight: 700; line-height: 16px;
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 0 auto;
+}
+.acks .quiet { color: var(--muted); font-weight: 500; }
+
+.person-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; }
+.pending-list { flex-direction: row; flex-wrap: wrap; gap: 10px 16px; }
+.person-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.person-row .avatar { width: 24px; height: 24px; font-size: 9px; }
+.person-text { min-width: 0; overflow-wrap: anywhere; }
+.sigs .pending-list .person-text.none { color: var(--red); font-weight: 600; }
+
+.sched-row { display: flex; gap: 10px; flex-wrap: wrap; }
+.sched-row input { flex: 1 1 140px; width: auto; }
+.ann-card.scheduled { border-left-color: var(--navy); background: #f7f9fc; }
+.ann-sched { margin: 0; color: var(--navy); font-weight: 600; font-size: 12.5px; }
+
+/* v8: compact signer avatars under the Added line (admin only) */
+.sig-avatars { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 8px; }
+.sig-person { position: relative; display: inline-flex; align-items: center; gap: 4px; outline: none; }
+.sig-person .avatar { width: 32px; height: 32px; font-size: 11px; }
+.sig-tip {
+  position: absolute; left: 50%; bottom: calc(100% + 8px);
+  transform: translateX(-50%);
+  background: var(--navy); color: #fff;
+  font-size: 12px; font-weight: 600; line-height: 1.35;
+  padding: 6px 10px; border-radius: 8px;
+  white-space: normal; width: max-content; max-width: 260px;
+  overflow: visible; text-overflow: clip; overflow-wrap: break-word; word-wrap: break-word;
+  text-align: center;
+  opacity: 0; visibility: hidden; pointer-events: none;
+  z-index: 8; box-shadow: 0 6px 16px rgba(23,43,77,.25);
+}
+.sig-person:hover .sig-tip,
+.sig-person:focus .sig-tip,
+.sig-person:focus-visible .sig-tip { opacity: 1; visibility: visible; }
