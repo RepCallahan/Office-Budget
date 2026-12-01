@@ -34,7 +34,7 @@
   var LIMIT = 4096;          // Trello's per-scope cap
   var CAP = 3900;            // what we allow ourselves (leaves headroom for Trello's wrapper)
   var WARN_RATIO = 0.8;
-  var ASSET_VERSION = '20261130c';
+  var ASSET_VERSION = '20261201c';
   var MAX = { title: 80, url: 300, desc: 140, name: 60, message: 400 };
   var MAX_FULL_ANNOUNCEMENTS = 12; // newest + all still-active keep a full message body
   var TRIMMED_MESSAGE = 80;        // older ended announcements are shortened to this

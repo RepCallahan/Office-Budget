@@ -40,6 +40,32 @@ function usHolidayDefs(y) {
     [nth(y, 9, 1, 2), 'Columbus Day'], [new Date(y, 10, 11), 'Veterans Day'], [nth(y, 10, 4, 4), 'Thanksgiving Day'], [new Date(y, 11, 25), 'Christmas Day']];
 }
 function defaultClosed(name) { return name !== 'Martin Luther King Jr. Day'; }
+/* v16: rolling holiday window = last year, this year, next year */
+function winYears() { var y = new Date().getFullYear(); return { prev: y - 1, cur: y, next: y + 1 }; }
+function winEnd() { return winYears().next + '-12-31'; }
+function holNameKey(n) { return String(n || '').trim().toLowerCase(); }
+function ensureHolidayWindow() {
+  if (!st || !Array.isArray(st.holidays)) return 0;
+  var w = winYears(), changed = 0, list = st.holidays;
+  // 1) drop holiday entries that ended before last year (holidays only)
+  var keep = list.filter(function (h) { return !(h && h.date && pd(holEnd(h)).getFullYear() < w.prev); });
+  changed += list.length - keep.length;
+  list = keep;
+  // 2) add missing federal holidays for prev..next (never touch existing ones)
+  var ids = {}; list.forEach(function (h) { if (h && h.id) ids[h.id] = 1; });
+  function findByNameYear(name, y) { return list.filter(function (h) { return h && holNameKey(h.name) === holNameKey(name) && pd(holStart(h)).getFullYear() === y; })[0]; }
+  for (var y = w.prev; y <= w.next; y++) {
+    usHolidayDefs(y).forEach(function (x) {
+      var date = fd(x[0]), name = x[1], id = 'us-' + y + '-' + date;
+      if (ids[id] || findByNameYear(name, y)) return;
+      var before = findByNameYear(name, y - 1);
+      list.push({ id: id, date: date, name: name, closed: before ? !!before.closed : defaultClosed(name), ptoa: false, auto: 1 });
+      ids[id] = 1; changed++;
+    });
+  }
+  if (changed) { st.holidays = list; HM = holidayMap(); } // order kept (new ones appended): overlapping days show the same entry as before
+  return changed;
+}
 function holStart(h) { return h.date; }
 function holEnd(h) { return (h.end && h.end >= h.date) ? h.end : h.date; }
 function holDateLabel(h) {
@@ -65,6 +91,23 @@ function holBadge(h) {
   if (h && h.closed) return ' <span class="badge">Office closed</span>';
   return ' <span class="badge off">Workday</span>';
 }
+/* v17: informational tag for the admin Holidays list (Wis. Stat. 230.35(4) state list vs federal-only) */
+function holKind(h) {
+  if (!h || !h.date || (h.end && h.end !== h.date)) return '';
+  var n = String(h.name || '').toLowerCase().replace(/[’`]/g, "'"), md = h.date.slice(5), d = pd(h.date), dow = d.getDay(), dom = d.getDate();
+  if (/break|ptoa|recess|retreat|after|half|friday/.test(n)) return '';
+  var mon = dow === 1, obsMon = mon && (md === '01-02' || md === '07-05' || md === '12-26');
+  if (/eve\b/.test(n) && /christmas|xmas|new\s*year/.test(n)) return 'state';
+  if (/new\s*year|christmas|xmas|independence|fourth of july|4th of july|july\s*4/.test(n)) return 'state';
+  if (/martin|mlk|king/.test(n) && md.slice(0, 2) === '01' && mon) return 'state';
+  if (/memorial/.test(n) && md.slice(0, 2) === '05' && mon) return 'state';
+  if (/labor|labour/.test(n) && md.slice(0, 2) === '09' && mon) return 'state';
+  if (/thanksgiving/.test(n) && md.slice(0, 2) === '11' && dow === 4 && dom >= 22 && dom <= 28) return 'state';
+  if (md === '12-24' || md === '12-25' || md === '12-31' || md === '01-01' || md === '07-04' || (obsMon && /observ|holiday|day off/.test(n))) return 'state';
+  if (/president|washington/.test(n) || /juneteenth/.test(n) || /columbus|indigenous/.test(n) || /veteran/.test(n)) return 'federal';
+  return '';
+}
+function holTag(h) { var k = holKind(h); return k === 'state' ? ' <span class="badge">State holiday</span>' : k === 'federal' ? ' <span class="badge off">Federal</span>' : ''; }
 function holMark(h) { return isPtoa(h) ? 'P' : (h && h.closed ? 'H' : 'W'); }
 function holTitle(h) {
   if (isPtoa(h)) return h.name + ' · PTOA, paid full 8-hour day';
@@ -82,7 +125,7 @@ function newFeedToken() {
 }
 function defaultHolidays() {
   var list = [], y0 = new Date().getFullYear();
-  for (var yi = y0 - 1; yi <= y0 + 2; yi++) {
+  for (var yi = y0 - 1; yi <= y0 + 1; yi++) {
     usHolidayDefs(yi).forEach(function (x) {
       list.push({ id: 'us-' + yi + '-' + fd(x[0]), date: fd(x[0]), name: x[1], closed: defaultClosed(x[1]), ptoa: false });
     });
@@ -263,6 +306,7 @@ function timeoffPost(mode, extra) {
   return Docs.postOfficeRequest(SYNC.cfg.u, p);
 }
 function afterLoad() {
+  if (SYNC.loaded && !SYNC.failed && !SYNC.off && SYNC.cfg && ensureHolidayWindow()) save();
   sync(); refreshNav();
   try { if (typeof window.renderSidebarUser === 'function') window.renderSidebarUser(); } catch (e) {}
   try { if (typeof window.renderAll === 'function' && window.state) window.renderAll(); } catch (e) {}
@@ -1149,19 +1193,25 @@ function setTimeOff() {
     h += '<tr><td><span class="pol-swatch ' + polKey(p) + '"></span><b>' + esc(p.name) + '</b></td><td>' + (hasLimit(p) ? dy(+p.limit) : 'None') + '</td><td>' + (p.approvals ? 'Required' : 'Not required') + '</td><td>' + (p.custom ? 'Yes' : 'No') + '</td><td class="sub wrap">' + esc(polRuleText(p)) + '</td><td class="acts">' + iconBtn('pol-edit', p.id, 'Edit policy', ICO_EDIT) + iconBtn('pol-del', p.id, 'Delete policy', ICO_DEL, true) + '</td></tr>';
   });
   h += '</tbody></table></div></div>';
-  if (holYear == null) holYear = new Date().getFullYear();
+  if (holYear == null) {
+    var nextH = st.holidays.filter(function (x) { return holEnd(x) >= todayStr(); }).sort(function (a, b) { return holStart(a) < holStart(b) ? -1 : 1; })[0];
+    holYear = nextH ? pd(holStart(nextH)).getFullYear() : new Date().getFullYear();
+    if (holYear < new Date().getFullYear()) holYear = new Date().getFullYear();
+  }
   var years = {};
   st.holidays.forEach(function (x) {
     var y0 = pd(holStart(x)).getFullYear(), y1 = pd(holEnd(x)).getFullYear();
     for (var y = y0; y <= y1; y++) years[y] = true;
   });
-  var ylist = Object.keys(years).map(Number).sort();
+  var WY = winYears(), ylist = [WY.prev, WY.cur, WY.next];
+  if (holYear < WY.prev || holYear > WY.next) holYear = WY.cur;
   var shownH = st.holidays.filter(function (x) { return pd(holStart(x)).getFullYear() <= +holYear && pd(holEnd(x)).getFullYear() >= +holYear; }).sort(function (a, b) { return holStart(a) < holStart(b) ? -1 : 1; });
   h += '<div class="card"><div class="card-head"><h2>Holidays</h2><button type="button" class="primary" id="hol-add">+ Add holiday</button></div><p class="muted" style="margin:0 0 8px">A holiday can be one day or a range (start date plus an optional end date). Turn off “Office closed (day off)” for a holiday the office still works, like Martin Luther King Jr. Day. Those days stay on the calendar as workdays and are counted if someone requests time off. If the office is closed and you will still approve pay for a full 8-hour day, turn on PTOA. Office closed and PTOA apply to every day in the range. Staff should reflect a full 8-hour day on their time card.</p>' +
     '<div class="field" style="max-width:160px;margin-bottom:10px"><label for="hol-year">Year</label><select id="hol-year">' + ylist.map(function (y) { return '<option' + (y === +holYear ? ' selected' : '') + '>' + y + '</option>'; }).join('') + '</select></div>' +
+    '<p class="muted small-note" style="margin:-4px 0 8px">Showing ' + (+holYear) + '. Each year has its own copy of a holiday; when you edit one, you can apply its type to every year.</p>' +
     '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Holiday</th><th>Date</th><th>Office closed</th><th></th></tr></thead><tbody>';
   shownH.forEach(function (x) {
-    h += '<tr><td><b>' + esc(x.name) + '</b></td><td>' + holDateLabel(x) + '</td><td>' + holBadge(x) + '</td><td class="acts">' + iconBtn('hol-edit', x.id, 'Edit holiday', ICO_EDIT) + iconBtn('hol-del', x.id, 'Delete holiday', ICO_DEL, true) + '</td></tr>';
+    h += '<tr><td><b>' + esc(x.name) + '</b>' + holTag(x) + '</td><td>' + holDateLabel(x) + '</td><td>' + holBadge(x) + '</td><td class="acts">' + iconBtn('hol-edit', x.id, 'Edit holiday', ICO_EDIT) + iconBtn('hol-del', x.id, 'Delete holiday', ICO_DEL, true) + '</td></tr>';
   });
   if (!shownH.length) h += '<tr><td colspan="4" class="sub">No holidays in this year.</td></tr>';
   h += '</tbody></table></div></div>';
@@ -1299,6 +1349,9 @@ function holDialog(id) {
   var x = id ? st.holidays.filter(function (h) { return h.id === id; })[0] : { name: '', date: '', end: '', closed: true, ptoa: false };
   if (!x) return;
   var endVal = (x.end && x.end !== x.date) ? x.end : '';
+  var nameKey = function (n) { return String(n || '').trim().toLowerCase(); };
+  var twins = id ? st.holidays.filter(function (h) { return h !== x && nameKey(h.name) === nameKey(x.name) && pd(holStart(h)).getFullYear() !== pd(holStart(x)).getFullYear(); }).sort(function (a, b) { return holStart(a) < holStart(b) ? -1 : 1; }) : [];
+  var twinYears = twins.map(function (h) { return pd(holStart(h)).getFullYear(); });
   modal(id ? 'Edit holiday' : 'Add holiday',
     '<div class="field"><label for="h-name">Name</label><input id="h-name" type="text" maxlength="80" value="' + esc(x.name) + '" placeholder="e.g. Office holiday break"></div>' +
     '<div class="field"><label for="h-date">Start date</label><input id="h-date" type="date" value="' + esc(x.date) + '"></div>' +
@@ -1307,16 +1360,20 @@ function holDialog(id) {
     '<label class="check"><input type="checkbox" id="h-closed"' + (x.closed ? ' checked' : '') + '> <span>Office closed (day off)</span></label>' +
     '<p class="muted small-note">When this is off, the holiday still appears on the calendar as a workday and is counted if someone requests time off that day.</p>' +
     '<div id="h-ptoa-wrap"' + (x.closed ? '' : ' hidden') + '><label class="check"><input type="checkbox" id="h-ptoa"' + (isPtoa(x) ? ' checked' : '') + '> <span>PTOA (paid full 8-hour day)</span></label>' +
-    '<p class="muted small-note">On a PTOA day the office is closed, and staff should reflect a full 8-hour day on their time card.</p></div>',
+    '<p class="muted small-note">On a PTOA day the office is closed, and staff should reflect a full 8-hour day on their time card.</p></div>' +
+    (twins.length ? '<label class="check" style="margin-top:10px"><input type="checkbox" id="h-allyears" checked> <span>Use this type for “' + esc(x.name) + '” in every year (also ' + twinYears.join(', ') + ')</span></label><p class="muted small-note">Changes Office closed and PTOA only. Dates stay the same.</p>' : ''),
     'Save', function () {
       var nm = $('h-name').value.trim(), dt = $('h-date').value, en = $('h-end').value;
       if (!nm || !dt) return 'Add a name and a start date.';
       if (en && en < dt) return 'The end date must be on or after the start date.';
       if (en === dt) en = '';
       var closed = $('h-closed').checked, ptoa = closed && $('h-ptoa') && $('h-ptoa').checked;
+      var also = (id && twins.length && $('h-allyears') && $('h-allyears').checked) ? twins : [];
       if (id) { x.name = nm; x.date = dt; x.end = en; x.closed = closed; x.ptoa = ptoa; }
       else st.holidays.push({ id: uid(), date: dt, end: en, name: nm, closed: closed, ptoa: ptoa });
-      save(); render(); toast('Holiday saved.');
+      also.forEach(function (h) { h.closed = closed; h.ptoa = ptoa; });
+      save(); render();
+      toast('Holiday saved: ' + nm + ', ' + (en ? fRange(dt, en) : fLong(dt)) + (also.length ? ', and the same type for ' + twinYears.join(', ') : '') + '.');
     }, { init: function () { if ($('h-closed')) $('h-closed').addEventListener('change', bindPtoaField); } });
 }
 

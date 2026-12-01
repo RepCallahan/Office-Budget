@@ -2,7 +2,19 @@
 
 A free, private Trello Power-Up. It adds an **Office Hub** button to the board header. It opens a full-screen window where staff find office announcements first, then documents and memos (kept on Google Drive). Click **Open** to read a Google Drive file inside the app (with a Back button, a small Open in new tab link, and the Sign button if a signature is needed). Links that are not Google Drive files still open in a new tab.
 
-Version: `20261130c`
+Version: `20261201c`
+
+## New in v17
+
+- Time Off Settings > Holidays (admins only): each holiday on the Wisconsin state list (Wis. Stat. 230.35(4), as in the LHRO memo) shows a “State holiday” tag, and federal-only holidays show “Federal”. Office breaks, PTOA days and custom closures have no tag. Information only: nothing is added, changed or closed automatically.
+
+## New in v16
+
+- Holidays roll forward: last year, this year and next year are kept. Next year’s federal holidays are added automatically (same Office closed / workday choice as the year before, never PTOA); office closures and PTOA days are added by you. Holidays older than last year are removed. Time off requests and history are never removed. The Holidays Year list shows those three years. No layout or wording changes.
+
+## New in v15
+
+- Holidays: each year keeps its own copy of a holiday (for example MLK Day 2026 and MLK Day 2027). Editing a holiday now offers “Use this type for … in every year”, the list opens on the upcoming year, and the saved message names the date.
 
 ## New in v14
 
@@ -39,9 +51,9 @@ With Google storage, announcement history is kept in full (up to about 300,000 c
 
 ## Setup (about 5 minutes)
 
-1. **Upload to GitHub.** Unzip. You get one folder named `documents`. Open the **RepCallahan/Office-Budget** repository > **Add file > Upload files**, drag the whole `documents` folder in, and click **Commit changes**. (Your other apps are not touched.) Wait 1–2 minutes, then check that https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261130c opens.
+1. **Upload to GitHub.** Unzip. You get one folder named `documents`. Open the **RepCallahan/Office-Budget** repository > **Add file > Upload files**, drag the whole `documents` folder in, and click **Commit changes**. (Your other apps are not touched.) Wait 1–2 minutes, then check that https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261201c opens.
 2. **Create the Power-Up.** Go to https://trello.com/power-ups/admin and click **New**. Name it **Office Hub**, pick your workspace, and for **Iframe connector URL** paste:
-   `https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261130c`
+   `https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261201c`
 3. **Turn on the capability.** Open the **Capabilities** tab, turn on **board-buttons** only, and save.
 4. **Add it to the board.** Open the office board > **Power-Ups > Custom** > **Add** Office Hub. Click **Office Hub** in the board header.
 5. **Calvin opens it first.** Because his Trello name contains "Callahan", he is automatically set as the document admin on first open. (If it does not, go to Settings > **Make me the document admin**.)
@@ -107,4 +119,4 @@ Staff do not see each other's signatures in the app. That is hidden from view, n
 
 ## Updating later
 
-Replace the changed files in the `documents/` folder of the repository, change the version tag (`20261130c`) in `index.html`, `documents.html`, `bulletin-popup.html`, `js/docs.js`, and in the Power-Up's Iframe connector URL, and commit. Paste Office-Budget-Email-v10-TimeOff.txt into the existing Apps Script project and deploy it as a new version of the same deployment. (v10 keeps everything in v9 and adds Time Off email and the Outlook feed.)
+Replace the changed files in the `documents/` folder of the repository, change the version tag (`20261201c`) in `index.html`, `documents.html`, `bulletin-popup.html`, `js/docs.js`, and in the Power-Up's Iframe connector URL, and commit. Paste Office-Budget-Email-v10-TimeOff.txt into the existing Apps Script project and deploy it as a new version of the same deployment. (v10 keeps everything in v9 and adds Time Off email and the Outlook feed.)
