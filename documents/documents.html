@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Office Hub</title>
-    <link rel="stylesheet" href="./css/app.css?v=20261202b">
-    <link rel="stylesheet" href="./css/timeoff.css?v=20261202b">
+    <link rel="stylesheet" href="./css/app.css?v=20261202c">
+    <link rel="stylesheet" href="./css/timeoff.css?v=20261202c">
     <style>
       /* Loading screen: inline so it paints before any script or stylesheet loads. */
       #app-loader { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg, #f4f6f9); transition: opacity .35s ease; font-family: ui-sans-serif, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; }
@@ -22,13 +22,13 @@
   </head>
   <body>
     <div id="app-loader" role="status" aria-live="polite">
-      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261202b" width="88" height="88" alt=""></div>
+      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261202c" width="88" height="88" alt=""></div>
       <p class="loader-text">Loading Office Hub…</p>
     </div>
     <div id="app">
       <aside class="sidebar" aria-label="Sections">
         <div class="sidebar-brand">
-          <img class="sidebar-logo" src="./img/wi-seal.png?v=20261202b" width="192" height="200" alt="Wisconsin state seal">
+          <img class="sidebar-logo" src="./img/wi-seal.png?v=20261202c" width="192" height="200" alt="Wisconsin state seal">
           <span class="sidebar-title">Rep. Callahan<span class="sidebar-break"></span> Office Hub</span>
         </div>
         <nav class="sidebar-nav">
@@ -179,6 +179,25 @@
             </div>
             <div class="pp-actions"><button type="button" class="primary" id="pd5-save">Save</button></div>
             <div class="error" id="pd5-error" role="alert"></div>
+          </div>
+          <div class="card push-card" id="phone-code-card" hidden>
+            <h2>Phone app: add a phone</h2>
+            <p class="muted small-note">Make a pairing code for a staff member. It works once and expires after 24 hours. A new code for the same person replaces their unused one. Phones already set up keep working.</p>
+            <div class="pp-quiet">
+              <label for="pc8-emp">Who is the phone for?</label>
+              <div class="pp-times"><select id="pc8-emp" aria-label="Staff member"></select></div>
+              <label class="check"><input type="checkbox" id="pc8-admin"> <span>Can add and remove phones in the app</span></label>
+            </div>
+            <div class="pp-actions"><button type="button" class="primary" id="pc8-go">Make a pairing code</button></div>
+            <div id="pc8-out" class="pp-quiet" hidden>
+              <p class="muted small-note" id="pc8-name"></p>
+              <p id="pc8-code" style="font-size:32px;font-weight:700;letter-spacing:3px;margin:4px 0;color:var(--navy)"></p>
+              <p class="muted small-note" id="pc8-until"></p>
+              <textarea id="pc8-msg" rows="7" readonly aria-label="Setup steps to send"></textarea>
+              <div class="pp-actions"><button type="button" class="ghost" id="pc8-copy">Copy steps</button><button type="button" class="ghost" id="pc8-mail">Email steps</button></div>
+              <p class="muted small-note">Staff type only the code. They don't need the office link.</p>
+            </div>
+            <div class="error" id="pc8-error" role="alert"></div>
           </div>
           <div class="to-scope" id="to-ics-slot"></div>
           <div class="card" id="to-admin-link-card" data-admin-only hidden>
@@ -413,9 +432,9 @@
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-    <script src="./js/cloud.js?v=20261202b"></script>
-    <script src="./js/docs.js?v=20261202b"></script>
-    <script src="./js/timeoff.js?v=20261202b"></script>
-    <script src="./js/app.js?v=20261202b"></script>
+    <script src="./js/cloud.js?v=20261202c"></script>
+    <script src="./js/docs.js?v=20261202c"></script>
+    <script src="./js/timeoff.js?v=20261202c"></script>
+    <script src="./js/app.js?v=20261202c"></script>
   </body>
 </html>

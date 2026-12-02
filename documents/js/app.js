@@ -2335,3 +2335,84 @@ window.addEventListener('focus', function () { setTimeout(stampCheck, 300); });
   }
   setTimeout(go, 1500);
 })();
+
+/* ---------- v23: Phone app pairing codes (Phone Addon v8) ----------
+   Settings > "Phone app: add a phone" (administrators): pick a staff member, make a short code like 482-913
+   (works once, 24 hours), then copy or email the setup steps. With an older office script the card stays hidden. */
+var PC8 = { list: null, busy: false, last: null };
+var PC8_APP_LINK = 'https://repcallahan.github.io/District-Day/app/';
+function pc8Render() {
+  var card = $('phone-code-card'); if (!card) return;
+  var on = V5.ok && isAdmin() && V5.st && V5.st.admin;
+  if (!on) { card.hidden = true; return; }
+  if (PC8.list) { card.hidden = false; return; }
+  if (PC8.busy) return;
+  PC8.busy = true;
+  hv5('phone.list').then(function (r) {
+    PC8.busy = false;
+    if (!r || !r.ok || !Array.isArray(r.staff)) { card.hidden = true; return; }
+    PC8.list = r.staff; pc8Fill(); card.hidden = false;
+  }, function () { PC8.busy = false; });
+}
+function pc8Fill() {
+  var sel = $('pc8-emp'), cur = sel.value;
+  sel.innerHTML = '';
+  PC8.list.forEach(function (s) {
+    var o = document.createElement('option'); o.value = s.emp;
+    o.textContent = s.name + (s.phones ? ' (' + s.phones + (s.phones === 1 ? ' phone' : ' phones') + ')' : '');
+    sel.appendChild(o);
+  });
+  if (cur) sel.value = cur;
+}
+function pc8Until(ms) {
+  try {
+    return new Date(ms).toLocaleString('en-US', { timeZone: 'America/Chicago', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' CT';
+  } catch (e) { return fmtStampTime(new Date(ms).toISOString()); }
+}
+function pc8Message(r) {
+  var first = String(r.name || '').split(/\s+/)[0] || '';
+  return (first ? 'Hi ' + first + ', here' : 'Here') + ' is how to set up the Office Hub app on your iPhone:\n' +
+    '1. Open this link in Safari: ' + PC8_APP_LINK + '\n' +
+    '2. Tap Share, then Add to Home Screen.\n' +
+    '3. Open Office Hub from your Home Screen and enter this pairing code: ' + r.code + '\n' +
+    '4. Choose a 4-digit PIN.\n' +
+    'The code works once and expires in ' + (r.hours || 24) + ' hours.';
+}
+function pc8Show(r) {
+  text($('pc8-name'), 'Code for ' + r.name);
+  text($('pc8-code'), r.code);
+  text($('pc8-until'), 'Works once, until ' + pc8Until(r.exp) + '.');
+  $('pc8-msg').value = pc8Message(r);
+  $('pc8-out').hidden = false;
+}
+function pc8Copy() {
+  var ta = $('pc8-msg'), msg = ta.value;
+  function fallback() { try { ta.focus(); ta.select(); document.execCommand('copy'); toast('Copied'); } catch (e) { toast('Select the text and copy it'); } }
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(msg).then(function () { toast('Copied'); }, fallback);
+  else fallback();
+}
+function pc8Mail() {
+  if (!PC8.last) return;
+  var to = staffEmailOf(PC8.last.emp) || '';
+  var href = 'mailto:' + encodeURIComponent(to).replace(/%40/g, '@') + '?subject=' + encodeURIComponent('Office Hub phone app') + '&body=' + encodeURIComponent($('pc8-msg').value);
+  var a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener';
+  document.body.appendChild(a); a.click(); a.parentNode.removeChild(a);
+}
+(function bindPc8() {
+  if (!$('pc8-go')) return;
+  $('pc8-go').addEventListener('click', function () {
+    var b = $('pc8-go'), emp = $('pc8-emp').value; if (isBusy(b) || !emp) return;
+    text($('pc8-error'), '');
+    withDots(b, hv5('phone.code', { emp: emp, admin: $('pc8-admin').checked }).then(function (r) {
+      if (!r || !r.ok) { text($('pc8-error'), r && r.code === 'NO_PERSON' ? 'That person is not on the board anymore.' : 'Could not make a code. Try again.'); return; }
+      r.emp = emp; PC8.last = r; pc8Show(r);
+    }));
+  });
+  $('pc8-emp').addEventListener('change', function () { $('pc8-out').hidden = true; PC8.last = null; });
+  $('pc8-copy').addEventListener('click', pc8Copy);
+  $('pc8-mail').addEventListener('click', pc8Mail);
+})();
+var v5RenderOfficeV22 = v5RenderOffice;
+v5RenderOffice = function () { v5RenderOfficeV22(); pc8Render(); };
+var renderSettingsForRoleV22 = renderSettingsForRole;
+renderSettingsForRole = function () { renderSettingsForRoleV22(); v5Load(false).then(pc8Render); };
