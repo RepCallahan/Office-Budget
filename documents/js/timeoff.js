@@ -245,6 +245,17 @@ function stampShared() {
   st.names = st.names || {};
   st.staff.forEach(function (e) { if (e.id && e.name) st.names[e.id] = e.name; });
   st.approverIds = st.staff.filter(function (e) { return isAdminMember(e); }).map(function (e) { return e.id; });
+  // v18: also save current board member ids and avatar URLs for the phone app.
+  // Does not delete names (history still needs them). People who have left drop off memberIds
+  // the next time Office Hub is opened on Trello.
+  st.memberIds = st.staff.map(function (e) { return e.id; }).filter(Boolean);
+  st.avatars = {};
+  st.staff.forEach(function (e) {
+    if (!e.id) return;
+    var url = String(e.avatarUrl || e.avatar || '');
+    if (/trello-members\.s3/.test(url) && !/\.(png|jpe?g|gif|webp)(\?|$)/i.test(url)) url = url.replace(/\/$/, '') + '/170.png';
+    if (/^https:\/\//i.test(url)) st.avatars[e.id] = url;
+  });
   if (SYNC.boardUrl) st.hubUrl = SYNC.boardUrl;
 }
 function save() {
