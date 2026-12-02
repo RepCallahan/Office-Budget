@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Office Hub</title>
-    <link rel="stylesheet" href="./css/app.css?v=20261201d">
-    <link rel="stylesheet" href="./css/timeoff.css?v=20261201d">
+    <link rel="stylesheet" href="./css/app.css?v=20261201f">
+    <link rel="stylesheet" href="./css/timeoff.css?v=20261201f">
     <style>
       /* Loading screen: inline so it paints before any script or stylesheet loads. */
       #app-loader { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg, #f4f6f9); transition: opacity .35s ease; font-family: ui-sans-serif, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; }
@@ -22,13 +22,13 @@
   </head>
   <body>
     <div id="app-loader" role="status" aria-live="polite">
-      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261201d" width="88" height="88" alt=""></div>
+      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261201f" width="88" height="88" alt=""></div>
       <p class="loader-text">Loading Office Hub…</p>
     </div>
     <div id="app">
       <aside class="sidebar" aria-label="Sections">
         <div class="sidebar-brand">
-          <img class="sidebar-logo" src="./img/wi-seal.png?v=20261201d" width="192" height="200" alt="Wisconsin state seal">
+          <img class="sidebar-logo" src="./img/wi-seal.png?v=20261201f" width="192" height="200" alt="Wisconsin state seal">
           <span class="sidebar-title">Rep. Callahan<span class="sidebar-break"></span> Office Hub</span>
         </div>
         <nav class="sidebar-nav">
@@ -142,6 +142,27 @@
             </form>
             <p class="muted small-note" id="my-email-current"></p>
             <div class="error" id="my-email-error" role="alert"></div>
+          </div>
+          <div class="card push-card" id="push-prefs-card" hidden>
+            <h2>Phone notifications</h2>
+            <p class="muted small-note" id="pp-intro"></p>
+            <div id="pp-rows"></div>
+            <div class="pp-quiet" id="pp-quiet-wrap">
+              <label class="check"><input type="checkbox" id="pp-qh"> <span>Quiet hours</span></label>
+              <div class="pp-times"><input id="pp-qf" type="time" aria-label="Quiet hours start"> <span class="muted">to</span> <input id="pp-qt" type="time" aria-label="Quiet hours end"></div>
+              <p class="muted small-note">During quiet hours only Urgent alerts come through. Times are US Central.</p>
+            </div>
+            <p class="muted small-note" id="pp-levels">Regular: a normal banner with your phone’s usual sound. Urgent: marked URGENT and stays on screen until you tap it. Silent: a banner with no sound. iPhones can’t play custom sounds or vibrations, and can’t break through Silent Mode or a Focus, so these are best effort.</p>
+            <div class="pp-actions"><button type="button" class="primary" id="pp-save">Save</button> <button type="button" class="ghost" id="pp-reset">Use office defaults</button></div>
+            <div class="error" id="pp-error" role="alert"></div>
+          </div>
+          <div class="card push-card" id="push-defaults-card" hidden>
+            <h2>Phone notification defaults</h2>
+            <p class="muted small-note">Office-wide settings for every phone. Each alert can be off, Regular, Urgent or Silent.</p>
+            <div id="pd-rows"></div>
+            <label class="check pd-allow"><input type="checkbox" id="pd-allow" checked> <span>Let each person change their own</span></label>
+            <div class="pp-actions"><button type="button" class="primary" id="pd-save">Save</button></div>
+            <div class="error" id="pd-error" role="alert"></div>
           </div>
           <div class="to-scope" id="to-ics-slot"></div>
           <div class="card" id="to-admin-link-card" data-admin-only hidden>
@@ -341,9 +362,9 @@
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-    <script src="./js/cloud.js?v=20261201d"></script>
-    <script src="./js/docs.js?v=20261201d"></script>
-    <script src="./js/timeoff.js?v=20261201d"></script>
-    <script src="./js/app.js?v=20261201d"></script>
+    <script src="./js/cloud.js?v=20261201f"></script>
+    <script src="./js/docs.js?v=20261201f"></script>
+    <script src="./js/timeoff.js?v=20261201f"></script>
+    <script src="./js/app.js?v=20261201f"></script>
   </body>
 </html>

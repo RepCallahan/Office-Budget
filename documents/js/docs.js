@@ -34,7 +34,7 @@
   var LIMIT = 4096;          // Trello's per-scope cap
   var CAP = 3900;            // what we allow ourselves (leaves headroom for Trello's wrapper)
   var WARN_RATIO = 0.8;
-  var ASSET_VERSION = '20261201d';
+  var ASSET_VERSION = '20261201f';
   var MAX = { title: 80, url: 300, desc: 140, name: 60, message: 400 };
   var MAX_FULL_ANNOUNCEMENTS = 12; // newest + all still-active keep a full message body
   var TRIMMED_MESSAGE = 80;        // older ended announcements are shortened to this
@@ -401,8 +401,12 @@
           return memberInfo(m);
         });
     }
-    return fromMember(['id', 'fullName', 'username', 'avatar', 'initials', 'avatarHash', 'avatarUrl'])
-      .catch(function () { return fromMember(['id', 'fullName', 'username', 'avatar', 'initials']); })
+    // t.member allowed fields are only id, fullName, username, avatar, initials.
+    // avatarHash/avatarUrl are not allowed in Power-Up iframes and can cause the call
+    // to fail (or return without avatar). t.member('avatar') is a URL prefix or null
+    // (no photo, or the member's avatar privacy is not public).
+    return fromMember(['id', 'fullName', 'username', 'avatar', 'initials'])
+      .catch(function () { return fromMember(['id', 'fullName', 'username', 'initials']); })
       .catch(function () { return fromMember(['id', 'fullName', 'username']); })
       .catch(function () { return null; });
   }

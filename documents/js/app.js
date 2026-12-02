@@ -475,6 +475,7 @@ function renderSettingsForRole() {
   var card = $('my-email-card');
   if (!card) return;
   card.hidden = !me; // v16: shown to staff and admins
+  ppLoad(false);     // v19: phone notification settings (card stays hidden unless the phone add-on answers)
   if (card.hidden) return;
   var cur = splitEmail(staffEmailOf(me.id));
   $('my-email-local').value = cur.kind === 'legis' ? cur.local : '';
@@ -500,6 +501,143 @@ function renderSettingsForRole() {
   var link = $('to-admin-link');
   if (link) link.addEventListener('click', function () { showSection('to-settings'); });
 })();
+
+/* ---------- v19: phone notification settings (read and saved by the phone add-on in the Office Budget email script) ---------- */
+var PP = { view: null, loaded: 0, dirty: false, busy: false, tried: false };
+var PP_EVENTS = [
+  { k: 'ann', label: 'New announcements' },
+  { k: 'req', label: 'Time off requests waiting for approval', admin: true },
+  { k: 'dec', label: 'Time off approved or not approved' },
+  { k: 'ovr', label: 'Time off an admin enters for you' }
+];
+var PP_LEVELS = { regular: 'Regular', urgent: 'Urgent', silent: 'Silent' };
+function ppCall(payload) {
+  if (!me || typeof OfficeCloud === 'undefined' || !OfficeCloud.getConfig) return Promise.resolve(null);
+  return OfficeCloud.getConfig(t).then(function (cfg) {
+    if (!cfg || !OfficeCloud.isOn(cfg) || !cfg.u || !cfg.s) return null;
+    payload.a = 'hub.prefs'; payload.key = cfg.s; payload.actorId = me.id;
+    // The "OFFICEPHONE1:" start means the script treats this as a phone-add-on request only; without the add-on it is ignored.
+    return fetch(cfg.u, { method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: 'OFFICEPHONE1:' + JSON.stringify(payload) })
+      .then(function (r) { return r.text(); }).then(function (txt) { try { return JSON.parse(txt); } catch (e) { return null; } }).catch(function () { return null; });
+  }).catch(function () { return null; });
+}
+function ppOpt(v, label, cur) { var o = el('option', null, label); o.value = v; if (v === cur) o.selected = true; return o; }
+function ppRender() {
+  var card = $('push-prefs-card'), dcard = $('push-defaults-card');
+  if (!card || !dcard) return;
+  var v = PP.view, ok = !!(v && v.ok && me);
+  card.hidden = !ok; dcard.hidden = !(ok && v.admin);
+  if (!ok) return;
+  var admin = !!v.admin, allow = !!v.allow;
+  text($('pp-intro'), (v.devices ? 'Notifications are on for your phone. ' : 'Notifications are not on for your phone yet: open the Office Hub app on your phone, tap the gear, then Turn on notifications. ') +
+    (allow ? 'Choose what you get below.' : 'Your office admin set these for everyone, so they can’t be changed here.'));
+  if (!PP.dirty) {
+    var rows = $('pp-rows'); rows.textContent = '';
+    PP_EVENTS.forEach(function (ev) {
+      if (ev.admin && !admin) return;
+      var d = v.defaults[ev.k], mine = v.mine[ev.k] || {}, cur = '';
+      if (mine.on === false) cur = 'off'; else if (mine.lvl) cur = mine.lvl; else if (mine.on === true) cur = d.lvl;
+      var row = el('div', 'pp-row'), lab = el('label', null, ev.label); lab.setAttribute('for', 'pp-' + ev.k);
+      var sel = el('select'); sel.id = 'pp-' + ev.k; sel.disabled = !allow; sel.dataset.ev = ev.k;
+      sel.appendChild(ppOpt('', 'Office default (' + (d.on ? PP_LEVELS[d.lvl] : 'Off') + ')', cur));
+      sel.appendChild(ppOpt('off', 'Off', cur)); Object.keys(PP_LEVELS).forEach(function (k) { sel.appendChild(ppOpt(k, PP_LEVELS[k], cur)); });
+      sel.addEventListener('change', function () { PP.dirty = true; });
+      row.appendChild(lab); row.appendChild(sel); rows.appendChild(row);
+    });
+    $('pp-qh').checked = !!v.mine.qh; $('pp-qf').value = v.mine.qf || '21:00'; $('pp-qt').value = v.mine.qt || '07:00';
+    ['pp-qh', 'pp-qf', 'pp-qt'].forEach(function (id) { $(id).disabled = !allow; });
+    $('pp-quiet-wrap').hidden = false;
+  }
+  $('pp-save').disabled = !allow; $('pp-reset').disabled = !allow;
+  if (admin) {
+    var dr = $('pd-rows'); if (!PP.dDirty) {
+      dr.textContent = '';
+      PP_EVENTS.forEach(function (ev) {
+        var d = v.defaults[ev.k], cur = d.on ? d.lvl : 'off';
+        var row = el('div', 'pp-row'), lab = el('label', null, ev.label); lab.setAttribute('for', 'pd-' + ev.k);
+        var sel = el('select'); sel.id = 'pd-' + ev.k; sel.dataset.ev = ev.k;
+        sel.appendChild(ppOpt('off', 'Off', cur)); Object.keys(PP_LEVELS).forEach(function (k) { sel.appendChild(ppOpt(k, PP_LEVELS[k], cur)); });
+        sel.addEventListener('change', function () { PP.dDirty = true; });
+        row.appendChild(lab); row.appendChild(sel); dr.appendChild(row);
+      });
+      $('pd-allow').checked = !!v.allow;
+    }
+  }
+}
+function ppLoad(force) {
+  if (!me) return;
+  if (!force && PP.tried && Date.now() - PP.loaded < 20000) { ppRender(); return; }
+  PP.tried = true; PP.loaded = Date.now();
+  ppCall({ op: 'get' }).then(function (res) { PP.view = (res && res.ok) ? res : null; ppRender(); });
+}
+function ppSend(payload, btn, errId, done) {
+  if (PP.busy) return; PP.busy = true; text($(errId), '');
+  withDots(btn, ppCall(payload).then(function (res) {
+    if (res && res.ok) { PP.view = res; done(); ppRender(); toast('Saved'); return; }
+    text($(errId), res && res.code === 'LOCKED_BY_ADMIN' ? 'Your office admin set these for everyone.' : 'Could not save. Try again.');
+  })).catch(function () { text($(errId), 'Could not save. Try again.'); }).then(function () { PP.busy = false; });
+}
+(function bindPushPrefs() {
+  if (!$('pp-save')) return;
+  $('pp-save').addEventListener('click', function () {
+    var prefs = {};
+    PP_EVENTS.forEach(function (ev) {
+      var sel = $('pp-' + ev.k); if (!sel) return;
+      var v = sel.value; prefs[ev.k] = v === '' ? null : (v === 'off' ? { on: false } : { on: true, lvl: v });
+    });
+    prefs.qh = $('pp-qh').checked; prefs.qf = $('pp-qf').value || '21:00'; prefs.qt = $('pp-qt').value || '07:00';
+    ppSend({ op: 'set', prefs: prefs }, $('pp-save'), 'pp-error', function () { PP.dirty = false; });
+  });
+  $('pp-reset').addEventListener('click', function () {
+    var prefs = {}; PP_EVENTS.forEach(function (ev) { prefs[ev.k] = null; }); prefs.qh = false;
+    ppSend({ op: 'set', prefs: prefs }, $('pp-reset'), 'pp-error', function () { PP.dirty = false; });
+  });
+  $('pp-qh').addEventListener('change', function () { PP.dirty = true; });
+  $('pp-qf').addEventListener('change', function () { PP.dirty = true; });
+  $('pp-qt').addEventListener('change', function () { PP.dirty = true; });
+  $('pd-save').addEventListener('click', function () {
+    var d = { allow: $('pd-allow').checked };
+    PP_EVENTS.forEach(function (ev) { var v = $('pd-' + ev.k).value; d[ev.k] = v === 'off' ? { on: false } : { on: true, lvl: v }; });
+    ppSend({ op: 'setDefaults', defaults: d }, $('pd-save'), 'pd-error', function () { PP.dDirty = false; PP.dirty = false; });
+  });
+  $('pd-allow').addEventListener('change', function () { PP.dDirty = true; });
+})();
+
+/* ---------- v19: background refresh (announcements appear without reloading) ---------- */
+var POLL = { busy: false, last: Date.now() };
+function pollEditing() {
+  var ids = ['form-overlay', 'sign-overlay', 'bull-form-overlay', 'task-overlay', 'confirm-overlay', 'staff-email-overlay', 'to-ov'];
+  for (var i = 0; i < ids.length; i++) { var n = $(ids[i]); if (n && !n.hidden) return true; }
+  var a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+  return !!(document.querySelector('[data-busy="1"]') || PP.dirty || PP.dDirty);
+}
+function unackedIds(s) { return me && s ? Docs.unackedBulletins(s.records, me.id).map(function (b) { return b.id; }) : []; }
+function pollNow(force) {
+  if (document.hidden || POLL.busy || !state || !me || store.mode() !== 'google') return;
+  if (!force && Date.now() - POLL.last < 20000) return;
+  if (pollEditing()) return;
+  POLL.busy = true; POLL.last = Date.now();
+  store.load().then(function (s) {
+    if (!s || pollEditing()) return;                                   // started typing while it loaded: leave everything alone
+    if (JSON.stringify([s.records, s.admin]) === JSON.stringify([state.records, state.admin])) return;
+    var before = unackedIds(state), added = unackedIds(s).filter(function (id) { return before.indexOf(id) < 0; });
+    var popOpen = !$('bulletin-overlay').hidden, curId = popOpen && popQueue[popIndex] ? popQueue[popIndex].id : '';
+    if (added.length && !popOpen) { skipPop = false; popShown = false; }  // the existing popup shows the new announcement
+    refresh(s);
+    if (added.length && popOpen) {                                      // popup already open: add the new one to the end of it
+      popQueue = Docs.unackedBulletins(state.records, me.id);
+      var at = -1; popQueue.forEach(function (b, i) { if (b.id === curId) at = i; });
+      popIndex = at >= 0 ? at : 0; showPop();
+    }
+    if (!$('settings-sub') || !document.querySelector('[data-section-panel="settings"]:not([hidden])')) return;
+    renderSettings();
+  }).catch(function () {}).then(function () { POLL.busy = false; });
+}
+setInterval(function () { pollNow(false); if (window.OfficeTimeOff && window.OfficeTimeOff.refresh) window.OfficeTimeOff.refresh(false); }, 45000);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) { pollNow(false); if (window.OfficeTimeOff && window.OfficeTimeOff.refresh) window.OfficeTimeOff.refresh(false); } });
+window.addEventListener('focus', function () { pollNow(false); });
 
 /* ---------- staff announcement emails + member purge ---------- */
 function staffEmailOf(id) {

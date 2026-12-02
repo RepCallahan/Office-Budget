@@ -197,9 +197,16 @@ function loadRemote() {
   return SYNC.loading;
 }
 /* Pull newer data (someone else saved) when a Time Off view opens or every minute. Never while saving. */
+/* v19: never refresh while someone is typing or a dialog is open (the background refresh must not wipe a form). */
+function editingNow() {
+  var ov = $('to-ov'); if (ov && !ov.hidden) return true;
+  var a = document.activeElement; if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+  return !!document.querySelector('.overlay:not([hidden]):not(#bulletin-overlay)');
+}
 function refreshRemote(force) {
   if (!SYNC.loaded || SYNC.failed || SYNC.off || !SYNC.cfg || SYNC.saving || SYNC.timer || SYNC.loading) return Promise.resolve(false);
   if (!force && Date.now() - SYNC.lastFetch < 20000) return Promise.resolve(false);
+  if (!force && editingNow()) return Promise.resolve(false);
   SYNC.lastFetch = Date.now();
   return OfficeCloud.get(SYNC.cfg.u, TO_APP, SYNC.cfg.s).then(function (r) {
     if (SYNC.saving || SYNC.timer || !r.has || r.rev === SYNC.rev) return false;
@@ -252,8 +259,12 @@ function stampShared() {
   st.avatars = {};
   st.staff.forEach(function (e) {
     if (!e.id) return;
-    var url = String(e.avatarUrl || e.avatar || '');
-    if (/trello-members\.s3/.test(url) && !/\.(png|jpe?g|gif|webp)(\?|$)/i.test(url)) url = url.replace(/\/$/, '') + '/170.png';
+    var url = '';
+    if (window.Docs && typeof Docs.avatarUrlOf === 'function') url = Docs.avatarUrlOf(e) || '';
+    if (!url) {
+      url = String(e.avatarUrl || e.avatar || '');
+      if (/trello-members\.s3/.test(url) && !/\.(png|jpe?g|gif|webp)(\?|$)/i.test(url)) url = url.replace(/\/$/, '') + '/170.png';
+    }
     if (/^https:\/\//i.test(url)) st.avatars[e.id] = url;
   });
   if (SYNC.boardUrl) st.hubUrl = SYNC.boardUrl;
@@ -316,9 +327,20 @@ function timeoffPost(mode, extra) {
   var p = { mode: mode, key: SYNC.cfg.s }; Object.keys(extra || {}).forEach(function (k) { p[k] = extra[k]; });
   return Docs.postOfficeRequest(SYNC.cfg.u, p);
 }
+function sharedNeedsSave() {
+  var before = JSON.stringify({ ids: st.memberIds || [], av: st.avatars || {} });
+  stampShared();
+  return before !== JSON.stringify({ ids: st.memberIds || [], av: st.avatars || {} });
+}
 function afterLoad() {
-  if (SYNC.loaded && !SYNC.failed && !SYNC.off && SYNC.cfg && ensureHolidayWindow()) save();
-  sync(); refreshNav();
+  // Sync live board members first, then save if holidays rolled or memberIds/avatars need writing.
+  // v18 called save() only when holidays changed, and it ran stampShared before sync(), so
+  // opening the Hub did not write avatars or current member ids.
+  sync();
+  var holChanged = ensureHolidayWindow();
+  var sharedChanged = sharedNeedsSave();
+  if (SYNC.loaded && !SYNC.failed && !SYNC.off && SYNC.cfg && (holChanged || sharedChanged)) save();
+  refreshNav();
   try { if (typeof window.renderSidebarUser === 'function') window.renderSidebarUser(); } catch (e) {}
   try { if (typeof window.renderAll === 'function' && window.state) window.renderAll(); } catch (e) {}
   var act = document.querySelector('.nav-btn.is-active'), name = act && act.getAttribute('data-section');
@@ -1409,10 +1431,10 @@ function sync() {
   var adminPair = (window.state && window.state.admin) || null;
   st.staff = list.map(function (m) {
     var adm = isAdminMember({ id: m.id, name: m.name || m.fullName || '' });
-    return { id: m.id, name: m.name || m.fullName || 'Member', avatarUrl: m.avatarUrl || '', initials: m.initials || '', admin: adm, title: adm ? 'Administrator' : 'Staff' };
+    return { id: m.id, name: m.name || m.fullName || 'Member', avatarUrl: m.avatarUrl || m.avatar || '', avatarHash: m.avatarHash || '', initials: m.initials || '', admin: adm, title: adm ? 'Administrator' : 'Staff' };
   });
   st.me = hubMe && hubMe.id ? hubMe.id : '';
-  if (st.me && !st.staff.some(function (e) { return e.id === st.me; })) st.staff.push({ id: st.me, name: hubMe.name || 'You', avatarUrl: hubMe.avatarUrl || '', admin: isAdminMember(hubMe), title: isAdminMember(hubMe) ? 'Administrator' : 'Staff' });
+  if (st.me && !st.staff.some(function (e) { return e.id === st.me; })) st.staff.push({ id: st.me, name: hubMe.name || 'You', avatarUrl: hubMe.avatarUrl || hubMe.avatar || '', avatarHash: hubMe.avatarHash || '', admin: isAdminMember(hubMe), title: isAdminMember(hubMe) ? 'Administrator' : 'Staff' });
   HM = holidayMap();
 }
 function render() {
@@ -1526,7 +1548,11 @@ document.addEventListener('change', function (e) {
 });
 
 st = normalize(seed());
-setInterval(function () { if (!document.hidden && (cur || document.querySelector('.nav-btn.is-active[data-section="overview"]'))) refreshRemote(false); }, 60000);
+/* v19: refresh in the background on every page (not only Time Off and Overview) about every 45 seconds while open,
+   and right away when the window comes back into view. */
+setInterval(function () { if (!document.hidden) refreshRemote(false); }, 45000);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshRemote(false); });
+window.addEventListener('focus', function () { refreshRemote(false); });
 
 window.OfficeTimeOff = {
   /** Called by the Hub after it knows who you are and who is on the board. Starts loading Time Off data. */
@@ -1544,6 +1570,8 @@ window.OfficeTimeOff = {
     var main = $('main'); if (main) main.scrollTop = 0;
   },
   isAdminMember: function (m) { return isAdminMember(m); },
+  /** v19: lets the Hub's own refresh timer use the same pull. */
+  refresh: function (force) { return refreshRemote(!!force); },
   /** Overview: the People's availability card. */
   availHtml: function () {
     if (!SYNC.loaded || SYNC.failed || SYNC.off) return '<div class="card"><h2>Availability</h2><p class="muted">' + (SYNC.loaded ? esc(storageMsg()) : 'Loading…') + '</p></div>';
