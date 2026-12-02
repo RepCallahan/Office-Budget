@@ -508,7 +508,8 @@ var PP_EVENTS = [
   { k: 'ann', label: 'New announcements' },
   { k: 'req', label: 'Time off requests waiting for approval', admin: true },
   { k: 'dec', label: 'Time off approved or not approved' },
-  { k: 'ovr', label: 'Time off an admin enters for you' }
+  { k: 'ovr', label: 'Time off an admin enters for you' },
+  { k: 'rem', label: 'Reminders (time off tomorrow, please read)' }
 ];
 var PP_LEVELS = { regular: 'Regular', urgent: 'Urgent', silent: 'Silent' };
 function ppCall(payload) {
@@ -536,6 +537,7 @@ function ppRender() {
     var rows = $('pp-rows'); rows.textContent = '';
     PP_EVENTS.forEach(function (ev) {
       if (ev.admin && !admin) return;
+      if (!v.defaults[ev.k]) return;   // older Phone Addon: no such alert
       var d = v.defaults[ev.k], mine = v.mine[ev.k] || {}, cur = '';
       if (mine.on === false) cur = 'off'; else if (mine.lvl) cur = mine.lvl; else if (mine.on === true) cur = d.lvl;
       var row = el('div', 'pp-row'), lab = el('label', null, ev.label); lab.setAttribute('for', 'pp-' + ev.k);
@@ -554,6 +556,7 @@ function ppRender() {
     var dr = $('pd-rows'); if (!PP.dDirty) {
       dr.textContent = '';
       PP_EVENTS.forEach(function (ev) {
+        if (!v.defaults[ev.k]) return;
         var d = v.defaults[ev.k], cur = d.on ? d.lvl : 'off';
         var row = el('div', 'pp-row'), lab = el('label', null, ev.label); lab.setAttribute('for', 'pd-' + ev.k);
         var sel = el('select'); sel.id = 'pd-' + ev.k; sel.dataset.ev = ev.k;
@@ -598,7 +601,7 @@ function ppSend(payload, btn, errId, done) {
   $('pp-qt').addEventListener('change', function () { PP.dirty = true; });
   $('pd-save').addEventListener('click', function () {
     var d = { allow: $('pd-allow').checked };
-    PP_EVENTS.forEach(function (ev) { var v = $('pd-' + ev.k).value; d[ev.k] = v === 'off' ? { on: false } : { on: true, lvl: v }; });
+    PP_EVENTS.forEach(function (ev) { if (!$('pd-' + ev.k)) return; var v = $('pd-' + ev.k).value; d[ev.k] = v === 'off' ? { on: false } : { on: true, lvl: v }; });
     ppSend({ op: 'setDefaults', defaults: d }, $('pd-save'), 'pd-error', function () { PP.dDirty = false; PP.dirty = false; });
   });
   $('pd-allow').addEventListener('change', function () { PP.dDirty = true; });
@@ -607,7 +610,7 @@ function ppSend(payload, btn, errId, done) {
 /* ---------- v19: background refresh (announcements appear without reloading) ---------- */
 var POLL = { busy: false, last: Date.now() };
 function pollEditing() {
-  var ids = ['form-overlay', 'sign-overlay', 'bull-form-overlay', 'task-overlay', 'confirm-overlay', 'staff-email-overlay', 'to-ov'];
+  var ids = ['form-overlay', 'sign-overlay', 'bull-form-overlay', 'task-overlay', 'confirm-overlay', 'staff-email-overlay', 'to-ov', 'ann5-overlay', 'sig5-overlay'];
   for (var i = 0; i < ids.length; i++) { var n = $(ids[i]); if (n && !n.hidden) return true; }
   var a = document.activeElement;
   if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
@@ -1231,6 +1234,7 @@ $('s-cancel').addEventListener('click', closeSign);
 
 $('sign-form').addEventListener('submit', function (e) {
   e.preventDefault();
+  if (v5SignSubmit(e)) return;   // v20: drawn signature + signed PDF (Phone Addon v5)
   var btn = submitBtn(e);
   if (isBusy(btn)) return;
   if (!guardWrite() || !me) return;
@@ -1774,6 +1778,7 @@ t.render(function () {
     showSection((window.OfficeTimeOff && window.OfficeTimeOff.requestedSection()) || Docs.requestedSection());
     hideLoader();
     maybePromptStaffEmail();
+    v5Load(true);   // v20
   }).catch(function (err) {
     hideLoader();
     showBanner(err && err.cloud ? Docs.saveErrorMessage(err) : 'Could not load documents. Close and reopen this window.');
@@ -1781,3 +1786,368 @@ t.render(function () {
     if (ban) { ban.className = 'banner is-full'; ban.hidden = false; }
   });
 });
+
+/* ---------- v20: read receipts, "I've read this", pin, Email / Phone choices, drawn signatures (Phone Addon v5) ---------- */
+/* Everything below is optional: when the office script has no v5 Phone Addon, these calls answer nothing and the Hub works as before. */
+var V5 = { ok: false, st: null, loaded: 0, busy: false, readSent: {} };
+function hv5(op, extra) {
+  if (!me || typeof OfficeCloud === 'undefined' || !OfficeCloud.getConfig) return Promise.resolve(null);
+  return OfficeCloud.getConfig(t).then(function (cfg) {
+    if (!cfg || !OfficeCloud.isOn(cfg) || !cfg.u || !cfg.s) return null;
+    var payload = { a: 'hub.v5', op: op, key: cfg.s, actorId: me.id };
+    Object.keys(extra || {}).forEach(function (k) { payload[k] = extra[k]; });
+    return fetch(cfg.u, { method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: 'OFFICEPHONE1:' + JSON.stringify(payload) })
+      .then(function (r) { return r.text(); }).then(function (txt) { try { return JSON.parse(txt); } catch (e) { return null; } }).catch(function () { return null; });
+  }).catch(function () { return null; });
+}
+function v5Load(force) {
+  if (!me || V5.busy) return Promise.resolve(V5.st);
+  if (!force && V5.loaded && Date.now() - V5.loaded < 15000) return Promise.resolve(V5.st);
+  V5.busy = true;
+  return hv5('state').then(function (res) {
+    V5.busy = false; V5.loaded = Date.now();
+    var was = V5.ok;
+    V5.ok = !!(res && res.ok && res.ann); V5.st = V5.ok ? res : null;
+    if (V5.ok || was) { renderAll(); v5MarkShown(); if (document.querySelector('[data-section-panel="settings"]:not([hidden])')) v5RenderOffice(); }
+    return V5.st;
+  }, function () { V5.busy = false; return null; });
+}
+function v5Ann(id) { return (V5.ok && V5.st.ann[id]) || null; }
+function v5Pinned(id) { return !!(V5.ok && V5.st.pin && V5.st.pin === id); }
+function v5MarkRead(ids) {
+  if (!V5.ok || !me) return;
+  ids = ids.filter(function (id) { var a = v5Ann(id); return a && !a.read && !V5.readSent[id]; });
+  if (!ids.length) return;
+  ids.forEach(function (id) { V5.readSent[id] = 1; });
+  hv5('ann.read', { ids: ids }).then(function (r) { if (r && r.ok) ids.forEach(function (id) { var a = v5Ann(id); if (a) a.read = true; }); else ids.forEach(function (id) { delete V5.readSent[id]; }); });
+}
+function v5MarkShown() {   // announcements on screen right now count as opened
+  if (!V5.ok || !state || document.hidden) return;
+  var panel = document.querySelector('[data-section-panel="announcements"]:not([hidden]), [data-section-panel="overview"]:not([hidden])');
+  if (!panel) return;
+  var ids = [];
+  panel.querySelectorAll('.ann-card[data-ann-id]').forEach(function (n) { if (!n.classList.contains('scheduled')) ids.push(n.getAttribute('data-ann-id')); });
+  v5MarkRead(ids);
+}
+function v5Ack(id, btn) {
+  if (!me || isBusy(btn)) return;
+  var hasK = Docs.findAck(state.records, id, me.id);
+  var go = hv5('ann.ack', { id: id, name: me.name }).then(function (r) {
+    if (!r || !r.ok) throw new Error('v5');
+    var a = v5Ann(id); if (a) { a.acked = true; a.reack = false; a.read = true; }
+  });
+  withDots(btn, go.then(function () {
+    if (!hasK) acknowledge(id, null, null);
+    else { renderAll(); toast('Thanks. Your confirmation was saved.'); }
+    v5Load(true);
+  })).catch(function () { toast('Could not save. Try again.'); });
+}
+function v5Stats(b, box) {
+  var a = v5Ann(b.id); if (!a || !isAdmin() || Docs.isScheduled(b) || a.of == null) return;
+  var row = el('div', 'v5-stats');
+  var line = 'Opened by ' + a.reads + ' of ' + a.of + (a.ack ? ' · Confirmed ' + a.acks + ' of ' + a.of + (a.v > 1 ? ' (version ' + a.v + ')' : '') : '');
+  row.appendChild(el('span', null, line));
+  row.appendChild(textAct(a.ack ? 'Details and report' : 'Details', '', function () { v5OpenDetail(b.id); }));
+  box.appendChild(row);
+}
+var announcementElV19 = announcementEl;
+announcementEl = function (b) {
+  var box = announcementElV19(b);
+  box.setAttribute('data-ann-id', b.id);
+  if (!V5.ok) return box;
+  var a = v5Ann(b.id), live = Docs.isLive(b), pinned = v5Pinned(b.id) && live;
+  if (pinned) {
+    box.classList.add('v5-pinned');
+    var head = box.querySelector('.ann-heading'); if (head) head.textContent = 'Pinned · ' + head.textContent;
+  }
+  if (isAdmin() && live) {
+    var acts = box.querySelector('.ann-admin-acts');
+    if (acts) acts.insertBefore(textAct(pinned ? 'Unpin' : 'Pin', '', function (ev) { v5Pin(pinned ? '' : b.id, ev.currentTarget); }), acts.firstChild);
+  }
+  if (a && a.ack && live && me) {
+    var old = box.querySelector('.bb-actions .ghost'); // the v19 "Acknowledge" button (staff)
+    var oldAdmin = null; box.querySelectorAll('.ann-admin-acts .text-act').forEach(function (n) { if (n.textContent === 'Acknowledge') oldAdmin = n; });
+    if (old && old.textContent === 'Acknowledge') old.remove();
+    if (oldAdmin) oldAdmin.remove();
+    var done = box.querySelector('.ann-acked'); if (done) done.remove();
+    var need = el('div', 'v5-ack' + (a.acked ? ' is-done' : ''));
+    if (a.acked) need.appendChild(el('p', 'ann-acked', '✓ You confirmed you read this' + (a.v > 1 ? ' (version ' + a.v + ')' : '') + '.'));
+    else {
+      need.appendChild(el('p', 'v5-ack-note', a.reack ? 'This announcement was updated. Please read it again and confirm.' : 'Please confirm you have read this.'));
+      var btn = el('button', 'primary', 'I’ve read this'); btn.type = 'button';
+      btn.addEventListener('click', function () { v5Ack(b.id, btn); });
+      need.appendChild(btn);
+      box.classList.add('needs-ack');
+    }
+    var before = box.querySelector('.acks') || null;
+    box.insertBefore(need, before);
+  }
+  v5Stats(b, box);
+  return box;
+};
+var renderAnnouncementsV19 = renderAnnouncements;
+renderAnnouncements = function () {
+  renderAnnouncementsV19();
+  var wrap = $('announcements-list');
+  if (!wrap || !V5.ok || !V5.st.pin) return;
+  var p = wrap.querySelector('.ann-card[data-ann-id="' + V5.st.pin + '"]');
+  if (p && p.classList.contains('v5-pinned') && wrap.firstChild !== p) wrap.insertBefore(p, wrap.firstChild);
+};
+function v5Pin(id, btn) {
+  if (!isAdmin()) return;
+  withDots(btn, hv5('ann.pin', { id: id }).then(function (r) {
+    if (!r || !r.ok) { toast('Could not save. Try again.'); return; }
+    toast(id ? 'Pinned to the top' : 'Unpinned'); return v5Load(true);
+  }));
+}
+var showPopV19 = showPop;
+showPop = function () {
+  showPopV19();
+  var b = popQueue[popIndex], a = b && v5Ann(b.id);
+  text($('bp-ack'), a && a.ack ? 'I’ve read this' : 'Acknowledge');
+  if (b) v5MarkRead([b.id]);
+};
+var acknowledgeV19 = acknowledge;
+acknowledge = function (id, then, btn) {
+  var a = v5Ann(id);
+  if (a && a.ack && !a.acked) hv5('ann.ack', { id: id, name: me && me.name }).then(function (r) { if (r && r.ok) { a.acked = true; a.reack = false; renderAll(); } });
+  if (a) v5MarkRead([id]);
+  return acknowledgeV19(id, then, btn);
+};
+
+/* the post / edit form: Email and Phone notification are separate choices */
+var openBullFormV19 = openBullForm;
+openBullForm = function (id) {
+  openBullFormV19(id);
+  var b = null; if (id) Docs.bulletinsOf(state.records).forEach(function (x) { if (x.id === id) b = x; });
+  var live = !!(b && Docs.isLive(b)), a = id ? v5Ann(id) : null;
+  var on = V5.ok;
+  $('b5-push-wrap').hidden = !on; $('b5-opts').hidden = !on;
+  text($('b5-notify-label'), on ? (live ? 'Let staff know about this change' : 'Let staff know') : '');
+  $('b5-notify-head').hidden = !on;
+  text($('b-notify-office-text'), on ? 'Email' : 'Notify office');
+  if (on) {
+    $('b-notify-office-wrap').hidden = false;                       // v20: editing can email / notify again (off unless ticked)
+    if (live) { $('b-notify-office').checked = false; $('b5-push').checked = false; }
+    else $('b5-push').checked = a ? !!a.p : true;
+    $('b5-ack').checked = !!(a && a.ack); $('b5-pin').checked = v5Pinned(id);
+  }
+};
+var saveBulletinV19 = saveBulletin;
+saveBulletin = function (opts) {
+  opts = opts || {};
+  var id = bulletinEditId, existing = null;
+  if (id) Docs.bulletinsOf(state.records).forEach(function (x) { if (x.id === id) existing = x; });
+  var wasLive = !!(existing && Docs.isLive(existing)), wasSched = !!(existing && Docs.isScheduled(existing));
+  if (!V5.ok) return saveBulletinV19(opts);
+  var choice = { email: $('b-notify-office').checked, push: $('b5-push').checked, ack: $('b5-ack').checked, pin: $('b5-pin').checked };
+  V5.pending = { choice: choice, editId: id, wasLive: wasLive, wasSched: wasSched, title: $('b-title').value.trim(), t: Date.now(), before: Docs.bulletinsOf(state.records).map(function (x) { return x.id; }) };
+  V5.beacon = { push: choice.push, t: Date.now() };
+  if (wasLive) $('b-notify-office').checked = !!existing.notifyOffice;   // the record keeps its original Email flag; the edit email is sent below
+  saveBulletinV19(opts);
+  if (wasLive) $('b-notify-office').checked = choice.email;
+};
+function v5AfterBulletinSave(s) {   // called by refresh() once the save landed
+  var p = V5.pending; if (!p || !s) return;
+  if (Date.now() - p.t > 30000) { V5.pending = null; return; }
+  var id = p.editId;
+  if (!id) { Docs.bulletinsOf(s.records).forEach(function (x) { if (p.before.indexOf(x.id) < 0 && x.title === p.title) id = x.id; }); }
+  if (!id) return;
+  V5.pending = null;
+  if (!id) return;
+  var isNew = !p.editId || p.wasSched;
+  hv5('ann.save', { id: id, isNew: isNew, email: p.choice.email, push: p.choice.push, ack: p.choice.ack, pin: p.choice.pin }).then(function (r) {
+    if (r && r.ok) { if (p.wasLive && (p.choice.email || p.choice.push)) toast('Saved. Staff were told about the change.'); v5Load(true); }
+    else if (r) toast('Saved, but the notification step reported a problem (' + (r.code || 'ERROR') + ').');
+  });
+}
+var postToOfficeScriptV19 = postToOfficeScript;
+postToOfficeScript = function (item) {   // the email message tells the script whether a phone notification was chosen
+  var b = V5.beacon;
+  if (b && item && (item.mode === 'hubAnnouncement' || item.mode === 'hubSchedule')) { if (Date.now() - b.t < 30000) item.push = b.push; V5.beacon = null; }
+  return postToOfficeScriptV19(item);
+};
+var refreshV19 = refresh;
+refresh = function (s) { refreshV19(s); v5AfterBulletinSave(s); };
+
+/* read / confirmed detail, reminders and the PDF for HR */
+function v5OpenDetail(id) {
+  var ov = $('ann5-overlay'); text($('ann5-title'), 'Loading…'); $('ann5-body').textContent = ''; text($('ann5-error'), '');
+  $('ann5-remind').hidden = true; $('ann5-pdf').hidden = true; ov.hidden = false; V5.detailId = id;
+  hv5('ann.detail', { id: id }).then(function (r) {
+    if (!r || !r.ok) { text($('ann5-title'), 'Announcement'); text($('ann5-error'), 'Could not load the details. Try again.'); return; }
+    var d = r.detail, done = d.rows.filter(function (x) { return x.acked; }).length, opened = d.rows.filter(function (x) { return x.read; }).length;
+    text($('ann5-title'), d.title);
+    text($('ann5-sub'), (d.ack ? 'Confirmed ' + done + ' of ' + d.rows.length + ' · ' : '') + 'Opened by ' + opened + ' of ' + d.rows.length + (d.v > 1 ? ' · version ' + d.v : '') + ' · times are US Central');
+    var tbl = el('table', 'v5-tbl'), thead = el('thead'), hr = el('tr');
+    ['Name', 'Opened', d.ack ? 'Confirmed (I’ve read this)' : ''].forEach(function (h) { if (h) hr.appendChild(el('th', null, h)); });
+    thead.appendChild(hr); tbl.appendChild(thead);
+    var tb = el('tbody');
+    d.rows.forEach(function (x) {
+      var tr = el('tr');
+      tr.appendChild(el('td', 'who', x.name));
+      tr.appendChild(el('td', x.read ? '' : 'v5-none', x.read ? fmtStampTime(x.read) : 'Not yet'));
+      if (d.ack) {
+        var c = x.acked ? fmtStampTime(x.acked) + (x.ackName && x.ackName !== x.name ? ' (' + x.ackName + ')' : '') : (x.older ? 'Confirmed version ' + x.older.v + ' only' : 'Not yet');
+        tr.appendChild(el('td', x.acked ? 'v5-yes' : 'v5-none', c));
+      }
+      tb.appendChild(tr);
+    });
+    tbl.appendChild(tb); $('ann5-body').appendChild(tbl);
+    $('ann5-remind').hidden = !d.ack || done === d.rows.length; $('ann5-pdf').hidden = !d.ack;
+  });
+}
+function v5Download(name, b64, type) {
+  var bin = atob(b64), arr = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+  var url = URL.createObjectURL(new Blob([arr], { type: type || 'application/pdf' }));
+  var a = document.createElement('a'); a.href = url; a.download = name || 'Office Hub.pdf'; document.body.appendChild(a); a.click();
+  setTimeout(function () { a.remove(); URL.revokeObjectURL(url); }, 4000);
+}
+(function bindV5Detail() {
+  if (!$('ann5-overlay')) return;
+  $('ann5-close').addEventListener('click', function () { $('ann5-overlay').hidden = true; });
+  $('ann5-remind').addEventListener('click', function () {
+    var b = $('ann5-remind'); if (isBusy(b)) return;
+    withDots(b, hv5('ann.remind', { id: V5.detailId }).then(function (r) {
+      if (!r || !r.ok) { text($('ann5-error'), 'Could not send the reminder. Try again.'); return; }
+      toast(r.sent ? 'Reminder sent to ' + r.sent + (r.sent === 1 ? ' person' : ' people') + ' who haven’t confirmed.' : 'No one to remind (everyone confirmed, or their phones have notifications off).');
+    }));
+  });
+  $('ann5-pdf').addEventListener('click', function () {
+    var b = $('ann5-pdf'); if (isBusy(b)) return;
+    withDots(b, hv5('ann.export', { id: V5.detailId }).then(function (r) {
+      if (!r || !r.ok || !r.b64) { text($('ann5-error'), 'Could not make the PDF. Try again.'); return; }
+      v5Download(r.name, r.b64); toast(r.url ? 'PDF downloaded. A copy is also in the locked Office Hub Drive folder.' : 'PDF downloaded.');
+    }));
+  });
+})();
+
+/* drawn signatures (mouse or trackpad) */
+function v5SigPad(canvas) {
+  var ctx = canvas.getContext('2d'), dpr = Math.min(2, window.devicePixelRatio || 1), drawn = false, last = null, box = null;
+  function size() { var r = canvas.getBoundingClientRect(); canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.strokeStyle = '#0b1f3a'; ctx.fillStyle = '#0b1f3a'; ctx.lineWidth = 2.4; }
+  function pt(e) { var r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; }
+  function grow(p) { if (!box) box = { a: p.x, b: p.y, c: p.x, d: p.y }; box.a = Math.min(box.a, p.x); box.b = Math.min(box.b, p.y); box.c = Math.max(box.c, p.x); box.d = Math.max(box.d, p.y); }
+  function changed() { canvas.dispatchEvent(new Event('sigchange')); }
+  canvas.onpointerdown = function (e) { e.preventDefault(); try { canvas.setPointerCapture(e.pointerId); } catch (x) {} last = pt(e); grow(last); ctx.beginPath(); ctx.arc(last.x, last.y, 1.1, 0, 7); ctx.fill(); drawn = true; };
+  canvas.onpointermove = function (e) { if (!last) return; e.preventDefault(); var p = pt(e), mid = { x: (last.x + p.x) / 2, y: (last.y + p.y) / 2 }; ctx.beginPath(); ctx.moveTo(last.mx || last.x, last.my || last.y); ctx.quadraticCurveTo(last.x, last.y, mid.x, mid.y); ctx.stroke(); p.mx = mid.x; p.my = mid.y; last = p; grow(p); };
+  canvas.onpointerup = canvas.onpointercancel = canvas.onpointerleave = function () { if (last) { last = null; changed(); } };
+  return {
+    size: size,
+    empty: function () { return !drawn || !box || (box.c - box.a < 12 && box.d - box.b < 12); },
+    clear: function () { ctx.clearRect(0, 0, canvas.width, canvas.height); drawn = false; box = null; changed(); },
+    png: function () {
+      var pad = 8, x = Math.max(0, (box.a - pad) * dpr), y = Math.max(0, (box.b - pad) * dpr), w = Math.min(canvas.width - x, (box.c - box.a + pad * 2) * dpr), h = Math.min(canvas.height - y, (box.d - box.b + pad * 2) * dpr);
+      var out = document.createElement('canvas'); out.width = Math.round(w); out.height = Math.round(h);
+      out.getContext('2d').drawImage(canvas, x, y, w, h, 0, 0, out.width, out.height);
+      return out.toDataURL('image/png');
+    }
+  };
+}
+var openSignV19 = openSign;
+openSign = function (id) {
+  openSignV19(id);
+  var on = V5.ok && !$('sign-overlay').hidden;
+  $('s5-pad-wrap').hidden = !on;
+  text($('s-name-label'), on ? 'Printed name' : 'Type your full name');
+  text($('s-note'), on ? 'Your drawn signature, printed name, date and time are saved with this version of the document, and a signed PDF copy goes to a locked Office Hub folder in Drive. You will be asked to sign again only if the office updates this document.' : 'Your signature is saved with today\'s date and time. You cannot undo it. You will be asked to sign again only if the office updates this document.');
+  text($('s-submit'), on ? 'Submit' : 'Sign');
+  if (on) { if (!V5.pad) { V5.pad = v5SigPad($('s5-pad')); $('s5-pad').addEventListener('sigchange', function () { $('s5-hint').hidden = !V5.pad.empty(); }); $('s5-clear').addEventListener('click', function () { V5.pad.clear(); }); } V5.pad.size(); V5.pad.clear(); if (me && me.name) $('s-name').value = String(me.name).replace(/^(Rep\.|Sen\.)\s+/i, ''); }
+};
+function v5SignSubmit(e) {   // returns true when it handled the submit
+  if (!V5.ok || $('s5-pad-wrap').hidden) return false;
+  var btn = submitBtn(e);
+  if (isBusy(btn) || !guardWrite() || !me) return true;
+  var typed = $('s-name').value.trim().replace(/\s+/g, ' ');
+  if (typed.length < 3) { text($('sign-error'), 'Please type your full name.'); return true; }
+  if (V5.pad.empty()) { text($('sign-error'), 'Please sign in the box with your mouse or trackpad.'); return true; }
+  var id = signId, ver = 1;
+  Docs.docsOf(state.records).forEach(function (x) { if (x.id === id) ver = x.version; });
+  text($('sign-error'), '');
+  withDots(btn, hv5('sig.submit', { docId: id, name: typed, image: V5.pad.png(), v: ver, memberName: me.name }).then(function (r) {
+    if (!r || !r.ok) {
+      text($('sign-error'), r && r.code === 'DOC_CHANGED' ? 'This document was just updated. Close this window, reopen it, and read the new version first.' : r && r.code === 'NOT_REQUIRED' ? 'You are not required to sign this document.' : 'Could not save your signature. Try again.');
+      return;
+    }
+    closeSign();
+    return store.load().then(function (s) { if (s) refresh(s); v5Load(true); toast(r.already ? 'You have already signed this document.' : 'Signed. Thank you. Your signed copy is saved.'); });
+  }));
+  return true;
+}
+function v5MyCopy(d) {
+  if (!V5.ok || !me) return null;
+  var mine = (V5.st.mySigned || []).filter(function (x) { return x.docId === d.id; }).sort(function (a, b) { return a.at < b.at ? 1 : -1; })[0];
+  if (!mine) return null;
+  return textAct('View my signed copy', '', function (ev) { v5File(d.id, '', mine.v, ev.currentTarget); });
+}
+function v5File(docId, emp, v, btn) {
+  withDots(btn, hv5('sig.file', { docId: docId, emp: emp || '', v: v || 0, kind: 'pdf' }).then(function (r) {
+    if (!r || !r.ok) { toast('Could not open the signed copy.'); return; }
+    v5Download(r.name, r.b64, r.type);
+  }));
+}
+var entryV19 = entry;
+entry = function (d) {
+  var box = entryV19(d);
+  if (!V5.ok || !d.sign) return box;
+  var side = box.querySelector('.e-side'), icons = box.querySelector('.icon-row');
+  var row = el('div', 'v5-doc-acts');
+  var my = v5MyCopy(d); if (my) row.appendChild(my);
+  if (isAdmin()) row.appendChild(textAct('Signed records', '', function () { v5OpenSigs(d.id, d.title); }));
+  if (row.childNodes.length && side) side.insertBefore(row, icons);
+  return box;
+};
+function v5OpenSigs(docId, title) {
+  var ov = $('sig5-overlay'); text($('sig5-title'), 'Signed records: ' + title); text($('sig5-sub'), 'Loading…'); $('sig5-body').textContent = ''; ov.hidden = false;
+  hv5('sig.list').then(function (r) {
+    var d = r && r.ok ? r.docs.filter(function (x) { return x.docId === docId; })[0] : null;
+    if (!d) { text($('sig5-sub'), 'Could not load the records. Try again.'); return; }
+    text($('sig5-sub'), d.signed + ' of ' + d.of + ' signed version ' + d.v + ' · times are US Central · PDFs are kept in the locked “Office Hub Signed Records (locked)” Drive folder');
+    var tbl = el('table', 'v5-tbl'), hr = el('tr'), thead = el('thead');
+    ['Name', 'Signed', 'Printed name', 'How', ''].forEach(function (h) { hr.appendChild(el('th', null, h)); });
+    thead.appendChild(hr); tbl.appendChild(thead);
+    var tb = el('tbody');
+    d.people.forEach(function (p) {
+      var tr = el('tr');
+      tr.appendChild(el('td', 'who', p.name));
+      tr.appendChild(el('td', p.signed ? 'v5-yes' : 'v5-none', p.signed ? fmtStampTime(p.at) : (p.history && p.history.length ? 'Signed an older version only' : 'Not yet')));
+      tr.appendChild(el('td', null, p.printed || ''));
+      tr.appendChild(el('td', null, p.how === 'line' ? 'Drawn, on the signature line' : p.how === 'end' ? 'Drawn, signature block at the end' : p.how === 'page' ? 'Drawn, signature page added' : p.how === 'typed' ? 'Typed (before v20)' : ''));
+      var td = el('td', 'acts');
+      if (p.hasPdf) td.appendChild(textAct('Download PDF', '', function (ev) { v5File(docId, p.emp, d.v, ev.currentTarget); }));
+      if (p.changed) td.appendChild(el('span', 'v5-warn', ' The Drive document changed after this signature.'));
+      tr.appendChild(td); tb.appendChild(tr);
+    });
+    tbl.appendChild(tb); $('sig5-body').appendChild(tbl);
+  });
+}
+if ($('sig5-close')) $('sig5-close').addEventListener('click', function () { $('sig5-overlay').hidden = true; });
+
+/* settings: office quiet hours and how long staff phones stay unlocked */
+function v5RenderOffice() {
+  var card = $('push-office-card'); if (!card) return;
+  var on = V5.ok && isAdmin() && V5.st.admin; card.hidden = !on; if (!on || V5.officeDirty) return;
+  var c = V5.st.cfg || {};
+  $('pd5-qh').checked = c.qh !== false; $('pd5-qf').value = c.qf || '21:00'; $('pd5-qt').value = c.qt || '07:00'; $('pd5-days').value = c.staffDays || 30;
+}
+(function bindV5Office() {
+  if (!$('pd5-save')) return;
+  ['pd5-qh', 'pd5-qf', 'pd5-qt', 'pd5-days'].forEach(function (id) { $(id).addEventListener('change', function () { V5.officeDirty = true; }); });
+  $('pd5-save').addEventListener('click', function () {
+    var days = Math.round(Number($('pd5-days').value));
+    if (!(days >= 1 && days <= 90)) { text($('pd5-error'), 'Choose between 1 and 90 days.'); return; }
+    text($('pd5-error'), '');
+    var b = $('pd5-save'); if (isBusy(b)) return;
+    withDots(b, hv5('cfg.set', { cfg: { qh: $('pd5-qh').checked, qf: $('pd5-qf').value || '21:00', qt: $('pd5-qt').value || '07:00', staffDays: days } }).then(function (r) {
+      if (!r || !r.ok) { text($('pd5-error'), 'Could not save. Try again.'); return; }
+      V5.officeDirty = false; if (V5.st) V5.st.cfg = r.cfg; toast('Saved');
+    }));
+  });
+})();
+var renderSettingsForRoleV19 = renderSettingsForRole;
+renderSettingsForRole = function () { renderSettingsForRoleV19(); v5Load(false).then(v5RenderOffice); };
+var showSectionV19 = showSection;
+showSection = function (name) { showSectionV19(name); if (name === 'announcements' || name === 'overview') setTimeout(v5MarkShown, 600); };
+setInterval(function () { if (!document.hidden && me && !pollEditing()) v5Load(false); }, 45000);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) { v5Load(false); setTimeout(v5MarkShown, 800); } });

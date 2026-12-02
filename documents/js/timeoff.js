@@ -160,7 +160,7 @@ function normalize(o) {
   if (!o || typeof o !== 'object' || Array.isArray(o)) o = d;
   Object.keys(d).forEach(function (k) { if (o[k] == null) o[k] = d[k]; });
   Object.keys(d.settings).forEach(function (k) { if (o.settings[k] == null) o.settings[k] = d.settings[k]; });
-  ['policies', 'holidays', 'admins', 'adjustments', 'requests', 'usedArchive', 'tasks', 'nlog', 'approverIds'].forEach(function (k) { if (!Array.isArray(o[k])) o[k] = []; });
+  ['policies', 'holidays', 'admins', 'adjustments', 'requests', 'usedArchive', 'tasks', 'nlog', 'approverIds', 'districtDays'].forEach(function (k) { if (!Array.isArray(o[k])) o[k] = []; });
   if (!o.schedules || typeof o.schedules !== 'object') o.schedules = {};
   if (!o.names || typeof o.names !== 'object') o.names = {};
   o.v = 12;
@@ -877,9 +877,10 @@ function rCalendar() {
   // grid
   h += '<div class="mcal-scroll"><table class="mcal" style="--dim:' + dim + '"><colgroup><col class="mcal-namecol">' + days.map(function () { return '<col>'; }).join('') + '</colgroup><thead><tr><th class="name">Team Members</th>';
   days.forEach(function (s0) {
-    var d = pd(s0), hol = holAt(s0), cls = (isWE(s0) ? 'we ' : '') + (s0 === T ? 'today ' : '') + (hol && hol.closed ? 'hol-closed' : '');
+    var d = pd(s0), hol = holAt(s0), ddx = ddAt(s0), cls = (isWE(s0) ? 'we ' : '') + (s0 === T ? 'today ' : '') + (hol && hol.closed ? 'hol-closed' : '') + (ddx ? ' dd' : '');
     var dot = hol && !isWE(s0) ? '<span class="hol-dot ' + (isPtoa(hol) ? 'ptoa' : hol.closed ? 'closed' : 'open') + '"></span>' : '<span class="hol-dot none"></span>'; // v14: every weekday in a range, none on weekends
-    h += '<th class="' + cls + '"' + (hol ? ' data-tip="' + esc(holTipText(hol)) + '"' : '') + '><span class="dow">' + DOW[d.getDay()].toUpperCase() + '</span><span class="dnum">' + d.getDate() + '</span>' + dot + '</th>';
+    var thTip = [hol ? holTipText(hol) : '', ddx ? ddTipText(ddx) : ''].filter(Boolean).join('\n\n');
+    h += '<th class="' + cls + '"' + (thTip ? ' data-tip="' + esc(thTip) + '"' : '') + '><span class="dow">' + DOW[d.getDay()].toUpperCase() + '</span><span class="dnum">' + d.getDate() + '</span>' + dot + '</th>';
   });
   h += '</tr></thead><tbody>';
   function dayCells(withIcons, empId) {
@@ -909,6 +910,14 @@ function rCalendar() {
     });
     h += '</div></td></tr>';
   }
+  // v20: District Days row (same bars as time off, in navy)
+  var ddSegs = [];
+  days.forEach(function (s0, idx) { var x = ddAt(s0); if (!x) return; var prev = ddSegs[ddSegs.length - 1]; if (prev && prev.x.id === x.id && prev.i1 === idx - 1) prev.i1 = idx; else ddSegs.push({ x: x, i0: idx, i1: idx }); });
+  if (ddSegs.length) {
+    h += '<tr class="mcal-dd-row"><td class="name"><span class="mcal-dd-label">District Days</span></td><td class="mcal-track" colspan="' + dim + '">' + dayCells(false) + '<div class="mcal-bars">';
+    ddSegs.forEach(function (sg) { var span = sg.i1 - sg.i0 + 1, nm = sg.x.name || 'District Day'; h += '<div class="mcal-bar dd" style="' + pos(sg.i0, sg.i1) + ';top:7px" data-tip="' + esc(ddTipText(sg.x)) + '"><span class="mcal-bar-label">' + esc(span <= 2 ? 'District Day' : nm) + '</span></div>'; });
+    h += '</div></td></tr>';
+  }
   st.staff.forEach(function (e) {
     var reqs = st.requests.filter(function (r) {
       return r.emp === e.id && (r.status === 'approved' || r.status === 'pending') && !calHidePol[r.pol] && !calHideStat[r.status] && r.start <= last && r.end >= first;
@@ -936,7 +945,7 @@ function rCalendar() {
   h += '</tbody></table></div>';
   h += '<div class="legend mcal-legend">' +
     '<span><span class="lg vac"></span> Vacation</span><span><span class="lg sick"></span> Sick Day</span><span><span class="lg wfh"></span> Work From Home</span><span><span class="lg comp"></span> Comp Time</span>' +
-    '<span><span class="lg vac pending"></span> Pending</span><span><span class="hol-dot closed"></span> Holiday, office closed</span><span><span class="hol-dot ptoa"></span> PTOA, paid full 8-hour day</span><span><span class="hol-dot open"></span> Holiday, workday</span>' +
+    '<span><span class="lg vac pending"></span> Pending</span><span><span class="hol-dot closed"></span> Holiday, office closed</span><span><span class="hol-dot ptoa"></span> PTOA, paid full 8-hour day</span><span><span class="hol-dot open"></span> Holiday, workday</span><span><span class="lg dd"></span> District Day</span>' +
     '<span><span class="lg today"></span> Today</span><span><span class="lg we"></span> Weekend</span><span><span class="lg off"></span> Not scheduled (custom schedule)</span></div>';
   h += '</div>';
   h += availCard();
@@ -1248,6 +1257,7 @@ function setTimeOff() {
   });
   if (!shownH.length) h += '<tr><td colspan="4" class="sub">No holidays in this year.</td></tr>';
   h += '</tbody></table></div></div>';
+  h += ddCardHtml();   // v20
   h += '<div class="card"><div class="card-head"><h2>Balance adjustments</h2></div><p class="muted" style="margin:0 0 8px">Add or subtract days for a policy that has a yearly limit. Use a negative number to subtract. Vacation, Sick Day, and Comp Time have no balance, so they do not appear here.</p><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Employee</th><th>Policy</th><th class="num">Days</th><th>Note</th><th>Date</th><th></th></tr></thead><tbody>';
   st.adjustments.forEach(function (a) {
     h += '<tr><td><b>' + esc(emp(a.emp).name) + '</b></td><td>' + esc(pol(a.pol) ? pol(a.pol).name : '—') + '</td><td class="num"' + (a.days < 0 ? ' style="color:var(--red);font-weight:600"' : '') + '>' + (a.days > 0 ? '+' : '') + num(a.days) + '</td><td>' + esc(a.note || '—') + '</td><td class="sub">' + fShort(a.date) + '</td><td class="acts">' + iconBtn('adj-del', a.id, 'Delete adjustment', ICO_DEL, true) + '</td></tr>';
@@ -1503,10 +1513,13 @@ document.addEventListener('click', function (e) {
   if (d.act === 'pol-edit') return polDialog(d.id);
   if (d.act === 'pol-del') { var used = st.requests.some(function (r) { return r.pol === d.id; }); if (used) return modal('Can’t delete this policy', '<p class="muted">It already has requests on file. You can edit it instead, or turn off its yearly limit.</p>', null, null, { small: true }); st.policies = st.policies.filter(function (p) { return p.id !== d.id; }); st.adjustments = st.adjustments.filter(function (a) { return a.pol !== d.id; }); save(); render(); return toast('Policy deleted.'); }
   if (d.act === 'hol-edit') return holDialog(d.id);
+  if (d.act === 'dd-edit') return ddDialog(d.id);
+  if (d.act === 'dd-del') { st.districtDays = ddList().filter(function (x) { return x.id !== d.id; }); save(); render(); return toast('District Day deleted.'); }
   if (d.act === 'hol-del') { st.holidays = st.holidays.filter(function (h) { return h.id !== d.id; }); save(); render(); return toast('Holiday deleted.'); }
   if (d.act === 'adj-del') { st.adjustments = st.adjustments.filter(function (a) { return a.id !== d.id; }); save(); render(); return toast('Adjustment deleted.'); }
   if (t.id === 'pol-add') return polDialog(null);
   if (t.id === 'hol-add') return holDialog(null);
+  if (t.id === 'dd-add') return ddDialog(null);
   if (t.id === 'ad-add') { var dyv = parseFloat($('ad-days').value); if (!dyv) return toast('Enter the number of days (use a minus sign to subtract).'); st.adjustments.push({ id: uid(), emp: $('ad-emp').value, pol: $('ad-pol').value, days: dyv, note: $('ad-note').value.trim(), date: todayStr() }); save(); render(); return toast('Adjustment added.'); }
 });
 document.addEventListener('input', function (e) {
@@ -1586,4 +1599,41 @@ window.OfficeTimeOff = {
   tasks: function () { if (!Array.isArray(st.tasks)) st.tasks = []; return st.tasks; },
   setTasks: function (list) { st.tasks = Array.isArray(list) ? list : []; return save(); }
 };
+
+/* ---------- v20: District Days (made like a custom holiday; shown on the calendar, Office Hub phone app Today and District Day tabs) ---------- */
+function ddList() { return Array.isArray(st.districtDays) ? st.districtDays : []; }
+function ddEnd(x) { return (x.end && x.end >= x.date) ? x.end : x.date; }
+function ddAt(s) { var f = null; ddList().forEach(function (x) { if (!f && x && x.date && x.date <= s && ddEnd(x) >= s) f = x; }); return f; }
+function ddTipText(x) { return ['District Day' + (x.name && x.name !== 'District Day' ? ': ' + x.name : ''), x.note || '', x.end && x.end > x.date ? fShort(x.date) + ' – ' + fShort(x.end) : ''].filter(Boolean).join('\n'); }
+function ddCardHtml() {
+  var T = todayStr(), list = ddList().filter(function (x) { return x && x.date && ddEnd(x) >= addDays(T, -60); }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+  var h = '<div class="card"><div class="card-head"><h2>District Days</h2><button type="button" class="primary" id="dd-add">+ Add District Day</button></div>' +
+    '<p class="muted" style="margin:0 0 8px">Mark days Calvin is out in the district. They show on the Calendar for everyone and on the Today screen of the Office Hub phone app. A District Day is not a holiday: the office stays open and nobody’s time off changes.</p>' +
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>District Day</th><th>Date</th><th>Note</th><th></th></tr></thead><tbody>';
+  list.forEach(function (x) {
+    h += '<tr><td><b>' + esc(x.name || 'District Day') + '</b></td><td>' + (x.end && x.end > x.date ? fRange(x.date, x.end) : fLong(x.date)) + '</td><td class="sub">' + esc(x.note || '') + '</td><td class="acts">' + iconBtn('dd-edit', x.id, 'Edit District Day', ICO_EDIT) + iconBtn('dd-del', x.id, 'Delete District Day', ICO_DEL, true) + '</td></tr>';
+  });
+  if (!list.length) h += '<tr><td colspan="4" class="sub">No District Days yet.</td></tr>';
+  return h + '</tbody></table></div></div>';
+}
+function ddDialog(id) {
+  var x = id ? ddList().filter(function (d) { return d.id === id; })[0] : { name: 'District Day', date: '', end: '', note: '' };
+  if (!x) return;
+  modal(id ? 'Edit District Day' : 'Add District Day',
+    '<div class="field"><label for="dd-name">Name</label><input id="dd-name" type="text" maxlength="80" value="' + esc(x.name || '') + '" placeholder="e.g. Northwoods District Day"></div>' +
+    '<div class="field-row"><div class="field"><label for="dd-date">Date</label><input id="dd-date" type="date" value="' + esc(x.date || '') + '"></div><div class="field"><label for="dd-end">End date <span class="opt">(optional)</span></label><input id="dd-end" type="date" value="' + esc(x.end || '') + '"></div></div>' +
+    '<div class="field"><label for="dd-note">Note <span class="opt">(optional, e.g. towns)</span></label><input id="dd-note" type="text" maxlength="200" value="' + esc(x.note || '') + '" placeholder="e.g. Rhinelander and Merrill"></div>' +
+    '<p class="muted small-note">Leave End date blank for a one-day District Day.</p>',
+    'Save', function () {
+      var nm = $('dd-name').value.trim() || 'District Day', dt = $('dd-date').value, en = $('dd-end').value, note = $('dd-note').value.trim();
+      if (!dt) return 'Pick a date.';
+      if (en && en < dt) return 'The end date must be on or after the start date.';
+      if (en === dt) en = '';
+      if (!Array.isArray(st.districtDays)) st.districtDays = [];
+      if (id) { x.name = nm; x.date = dt; x.end = en; x.note = note; }
+      else st.districtDays.push({ id: uid(), date: dt, end: en, name: nm, note: note });
+      save(); render();
+      toast('District Day saved: ' + nm + ', ' + (en ? fRange(dt, en) : fLong(dt)) + '.');
+    });
+}
 })();

@@ -485,3 +485,31 @@ textarea:focus { border-color: var(--navy); box-shadow: 0 0 0 3px var(--navy-sof
 .pp-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
 .pd-allow { margin-top: 12px; }
 .push-card .small-note { margin: 6px 0; }
+
+/* ---------- v20: read receipts, acknowledgment, pin, drawn signatures, phone app settings ---------- */
+.ann-card.v5-pinned { box-shadow: var(--shadow), inset 0 0 0 1px var(--navy-soft); }
+.v5-stats { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.v5-ack { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.v5-ack-note { margin: 0; color: var(--navy); font-weight: 650; font-size: 13px; }
+.b5-notify .check, .b5-opts .check { margin-top: 6px; }
+.dialog.wide5 { max-width: 760px; }
+.dialog .eyebrow { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); }
+.v5-tbl-wrap { overflow: auto; max-height: 52vh; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+table.v5-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.v5-tbl th { text-align: left; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--faint); font-weight: 700; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; background: var(--panel); position: sticky; top: 0; }
+.v5-tbl td { padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.v5-tbl tr:last-child td { border-bottom: 0; }
+.v5-tbl .who { font-weight: 600; }
+.v5-tbl .v5-yes { color: var(--green); font-weight: 600; }
+.v5-tbl .v5-none { color: var(--muted); }
+.v5-tbl .acts { white-space: nowrap; text-align: right; }
+.v5-warn { color: var(--red); font-size: 12px; font-weight: 600; }
+.v5-doc-acts { display: flex; gap: 12px; justify-content: flex-end; flex-wrap: wrap; }
+.sig5-pad { position: relative; height: 150px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: #fff; overflow: hidden; touch-action: none; }
+.sig5-pad canvas { position: absolute; inset: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+.sig5-line { position: absolute; left: 16px; right: 16px; bottom: 34px; border-bottom: 1.5px solid #c3cbd6; pointer-events: none; }
+.sig5-x { position: absolute; left: 18px; bottom: 38px; color: #9aa6b5; font-size: 15px; pointer-events: none; }
+.sig5-hint { position: absolute; left: 0; right: 0; bottom: 10px; text-align: center; color: var(--faint); font-size: 12px; pointer-events: none; }
+.sig5-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
+#push-office-card label[for="pd5-days"] { font-size: 14px; }
+#pd5-days { width: 90px; }

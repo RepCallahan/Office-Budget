@@ -34,7 +34,7 @@
   var LIMIT = 4096;          // Trello's per-scope cap
   var CAP = 3900;            // what we allow ourselves (leaves headroom for Trello's wrapper)
   var WARN_RATIO = 0.8;
-  var ASSET_VERSION = '20261201f';
+  var ASSET_VERSION = '20261202a';
   var MAX = { title: 80, url: 300, desc: 140, name: 60, message: 400 };
   var MAX_FULL_ANNOUNCEMENTS = 12; // newest + all still-active keep a full message body
   var TRIMMED_MESSAGE = 80;        // older ended announcements are shortened to this
@@ -1143,7 +1143,8 @@
       id: String(item && item.id || ''),
       title: String(item && item.title || ''),
       message: String(item && item.message || ''),
-      url: String(item && item.url || '')
+      url: String(item && item.url || ''),
+      push: (item && item.push != null) ? !!item.push : undefined   // v20: Phone notification is its own choice
     });
   }
   function officeScheduleBody(key, item) {
@@ -1156,7 +1157,8 @@
       title: String(item && item.title || ''),
       message: String(item && item.message || ''),
       url: String(item && item.url || ''),
-      scheduledAt: String(item && item.scheduledAt || '')
+      scheduledAt: String(item && item.scheduledAt || ''),
+      push: (item && item.push != null) ? !!item.push : undefined
     });
   }
   function officeScheduleCancelBody(key, item) {

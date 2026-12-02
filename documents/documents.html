@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Office Hub</title>
-    <link rel="stylesheet" href="./css/app.css?v=20261201f">
-    <link rel="stylesheet" href="./css/timeoff.css?v=20261201f">
+    <link rel="stylesheet" href="./css/app.css?v=20261202a">
+    <link rel="stylesheet" href="./css/timeoff.css?v=20261202a">
     <style>
       /* Loading screen: inline so it paints before any script or stylesheet loads. */
       #app-loader { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg, #f4f6f9); transition: opacity .35s ease; font-family: ui-sans-serif, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; }
@@ -22,13 +22,13 @@
   </head>
   <body>
     <div id="app-loader" role="status" aria-live="polite">
-      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261201f" width="88" height="88" alt=""></div>
+      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261202a" width="88" height="88" alt=""></div>
       <p class="loader-text">Loading Office Hub…</p>
     </div>
     <div id="app">
       <aside class="sidebar" aria-label="Sections">
         <div class="sidebar-brand">
-          <img class="sidebar-logo" src="./img/wi-seal.png?v=20261201f" width="192" height="200" alt="Wisconsin state seal">
+          <img class="sidebar-logo" src="./img/wi-seal.png?v=20261202a" width="192" height="200" alt="Wisconsin state seal">
           <span class="sidebar-title">Rep. Callahan<span class="sidebar-break"></span> Office Hub</span>
         </div>
         <nav class="sidebar-nav">
@@ -164,6 +164,22 @@
             <div class="pp-actions"><button type="button" class="primary" id="pd-save">Save</button></div>
             <div class="error" id="pd-error" role="alert"></div>
           </div>
+          <div class="card push-card" id="push-office-card" hidden>
+            <h2>Phone app: office-wide</h2>
+            <p class="muted small-note">These apply to every phone with the Office Hub app.</p>
+            <div class="pp-quiet">
+              <label class="check"><input type="checkbox" id="pd5-qh"> <span>Office quiet hours</span></label>
+              <div class="pp-times"><input id="pd5-qf" type="time" aria-label="Office quiet hours start"> <span class="muted">to</span> <input id="pd5-qt" type="time" aria-label="Office quiet hours end"></div>
+              <p class="muted small-note">During these hours only Urgent alerts come through. Regular and Silent alerts wait and arrive when quiet hours end. Times are US Central.</p>
+            </div>
+            <div class="pp-quiet">
+              <label for="pd5-days">Staff phones stay unlocked for</label>
+              <div class="pp-times"><input id="pd5-days" type="number" min="1" max="90" step="1" aria-label="Days"> <span class="muted">days</span></div>
+              <p class="muted small-note">After that, staff unlock with Face ID or their PIN. Admins always unlock with Face ID or their PIN each time they open the app.</p>
+            </div>
+            <div class="pp-actions"><button type="button" class="primary" id="pd5-save">Save</button></div>
+            <div class="error" id="pd5-error" role="alert"></div>
+          </div>
           <div class="to-scope" id="to-ics-slot"></div>
           <div class="card" id="to-admin-link-card" data-admin-only hidden>
             <h2>Time Off settings</h2>
@@ -263,12 +279,13 @@
       <form class="dialog small" id="sign-form" autocomplete="off">
         <h2 id="sign-title">Sign document</h2>
         <p class="ack">I have received, read, and understand this document.</p>
-        <div class="field"><label for="s-name">Type your full name</label><input id="s-name" type="text" maxlength="60" required placeholder="First and last name"></div>
-        <p class="muted small-note">Your signature is saved with today's date and time. You cannot undo it. You will be asked to sign again only if the office updates this document.</p>
+        <div class="field"><label for="s-name" id="s-name-label">Type your full name</label><input id="s-name" type="text" maxlength="60" required placeholder="First and last name"></div>
+        <div class="field" id="s5-pad-wrap" hidden><label>Sign with your mouse or trackpad</label><div class="sig5-pad"><canvas id="s5-pad" aria-label="Signature pad"></canvas><span class="sig5-x" aria-hidden="true">✕</span><span class="sig5-line" aria-hidden="true"></span><span class="sig5-hint" id="s5-hint">Sign here</span></div><div class="sig5-actions"><button type="button" class="ghost" id="s5-clear">Clear</button></div></div>
+        <p class="muted small-note" id="s-note">Your signature is saved with today's date and time. You cannot undo it. You will be asked to sign again only if the office updates this document.</p>
         <div id="sign-error" class="error" role="alert"></div>
         <div class="dialog-actions">
           <button type="button" class="ghost" id="s-cancel">Cancel</button>
-          <button type="submit" class="primary">Sign</button>
+          <button type="submit" class="primary" id="s-submit">Sign</button>
         </div>
       </form>
     </div>
@@ -301,7 +318,16 @@
           </div>
           <p class="muted small-note">Times are US Central (Wisconsin). If you pick a future time, staff will not see this and no email is sent until then.</p>
         </div>
-        <label class="check" id="b-notify-office-wrap"><input type="checkbox" id="b-notify-office" checked> <span>Notify office</span></label>
+        <div class="field b5-notify" id="b-notify-office-wrap">
+          <label id="b5-notify-head" hidden><span id="b5-notify-label">Let staff know</span> <span class="opt">(tick either, both or neither)</span></label>
+          <label class="check"><input type="checkbox" id="b-notify-office" checked> <span id="b-notify-office-text">Notify office</span></label>
+          <label class="check" id="b5-push-wrap" hidden><input type="checkbox" id="b5-push" checked> <span>Phone notification <span class="opt">(Office Hub phone app)</span></span></label>
+        </div>
+        <div class="field b5-opts" id="b5-opts" hidden>
+          <label>Options</label>
+          <label class="check"><input type="checkbox" id="b5-ack"> <span>Require acknowledgment <span class="opt">(staff click “I’ve read this”; you get a report for HR)</span></span></label>
+          <label class="check"><input type="checkbox" id="b5-pin"> <span>Pin to the top <span class="opt">(replaces any other pinned announcement)</span></span></label>
+        </div>
         <div id="bull-form-error" class="error" role="alert"></div>
         <div class="dialog-actions">
           <button type="button" class="ghost" id="b-cancel">Cancel</button>
@@ -309,6 +335,31 @@
           <button type="submit" class="primary">Post</button>
         </div>
       </form>
+    </div>
+
+    <div class="overlay" id="ann5-overlay" hidden>
+      <div class="dialog wide5" role="dialog" aria-labelledby="ann5-title">
+        <p class="eyebrow">Who opened and confirmed</p>
+        <h2 id="ann5-title">Announcement</h2>
+        <p class="muted small-note" id="ann5-sub"></p>
+        <div class="v5-tbl-wrap" id="ann5-body"></div>
+        <div id="ann5-error" class="error" role="alert"></div>
+        <div class="dialog-actions">
+          <button type="button" class="ghost" id="ann5-close">Close</button>
+          <button type="button" class="ghost" id="ann5-remind" hidden>Send reminder</button>
+          <button type="button" class="primary" id="ann5-pdf" hidden>Download PDF for HR</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="overlay" id="sig5-overlay" hidden>
+      <div class="dialog wide5" role="dialog" aria-labelledby="sig5-title">
+        <p class="eyebrow">Signed records</p>
+        <h2 id="sig5-title">Signed records</h2>
+        <p class="muted small-note" id="sig5-sub"></p>
+        <div class="v5-tbl-wrap" id="sig5-body"></div>
+        <div class="dialog-actions"><button type="button" class="ghost" id="sig5-close">Close</button></div>
+      </div>
     </div>
 
     <div class="overlay" id="task-overlay" hidden>
@@ -362,9 +413,9 @@
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-    <script src="./js/cloud.js?v=20261201f"></script>
-    <script src="./js/docs.js?v=20261201f"></script>
-    <script src="./js/timeoff.js?v=20261201f"></script>
-    <script src="./js/app.js?v=20261201f"></script>
+    <script src="./js/cloud.js?v=20261202a"></script>
+    <script src="./js/docs.js?v=20261202a"></script>
+    <script src="./js/timeoff.js?v=20261202a"></script>
+    <script src="./js/app.js?v=20261202a"></script>
   </body>
 </html>
