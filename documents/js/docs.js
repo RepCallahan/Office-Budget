@@ -34,7 +34,7 @@
   var LIMIT = 4096;          // Trello's per-scope cap
   var CAP = 3900;            // what we allow ourselves (leaves headroom for Trello's wrapper)
   var WARN_RATIO = 0.8;
-  var ASSET_VERSION = '20261202a';
+  var ASSET_VERSION = '20261202b';
   var MAX = { title: 80, url: 300, desc: 140, name: 60, message: 400 };
   var MAX_FULL_ANNOUNCEMENTS = 12; // newest + all still-active keep a full message body
   var TRIMMED_MESSAGE = 80;        // older ended announcements are shortened to this
@@ -1137,7 +1137,7 @@
   function officeNotifyBody(key, item) {
     return JSON.stringify({
       mode: 'hubAnnouncement',
-      notifyOffice: true,
+      notifyOffice: !(item && item.notifyOffice === false),   // v21: Phone ticked without Email sends no email
       sendSignal: false,
       key: String(key || ''),
       id: String(item && item.id || ''),

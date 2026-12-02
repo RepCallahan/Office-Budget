@@ -2151,3 +2151,187 @@ var showSectionV19 = showSection;
 showSection = function (name) { showSectionV19(name); if (name === 'announcements' || name === 'overview') setTimeout(v5MarkShown, 600); };
 setInterval(function () { if (!document.hidden && me && !pollEditing()) v5Load(false); }, 45000);
 document.addEventListener('visibilitychange', function () { if (!document.hidden) { v5Load(false); setTimeout(v5MarkShown, 800); } });
+
+/* ---------- v21: faster Hub ----------
+   1. Changes (post, edit, end, delete, acknowledge, sign, documents) show right away and save in the background, one after another.
+      If a save fails, nothing is lost: the change stays on screen and the warning banner says "Didn't save … click to try again".
+   2. A phone notification for a new announcement is sent by the office script itself (Phone Addon v6), so it no longer depends on
+      this window staying open. The read-receipt / pin step (ann.save) is retried until it lands, even after the Hub is reopened.
+   3. Every 15 seconds the Hub asks the script one tiny question ("did anything change?") and reloads only the part that changed.
+   With an older office script none of the new calls answer and the Hub behaves exactly as v20. */
+var OPT = { n: 0, chain: Promise.resolve(), open: [], failed: [], last: null };
+function v21Board() { try { return (t.getContext && t.getContext().board) || ''; } catch (e) { return ''; } }
+function v21Get(k) { try { return JSON.parse(localStorage.getItem(k + ':' + v21Board()) || 'null'); } catch (e) { return null; } }
+function v21Set(k, v) { try { if (v == null || (v.length === 0)) localStorage.removeItem(k + ':' + v21Board()); else localStorage.setItem(k + ':' + v21Board(), JSON.stringify(v)); } catch (e) {} }
+function optKey(r) { return (r && (r[0] === 'b' || r[0] === 'd')) ? r[0] + '|' + r[1] : JSON.stringify(r); }
+function optDiff(before, after) {
+  var bm = {}, am = {}, add = [], put = [], del = [];
+  before.forEach(function (r) { bm[optKey(r)] = r; });
+  after.forEach(function (r) { var k = optKey(r); am[k] = 1; if (!(k in bm)) add.push(r); else if (JSON.stringify(bm[k]) !== JSON.stringify(r)) put.push(r); });
+  before.forEach(function (r) { var k = optKey(r); if (!am[k]) del.push(k); });
+  return { add: add, put: put, del: del };
+}
+function optApply(recs, p) {   // replays a change on the newest saved copy (safe to run twice)
+  var gone = {}, kids = {};
+  p.del.forEach(function (k) { gone[k] = 1; var m = /^([bd])\|(.*)$/.exec(k); if (m) kids[(m[1] === 'b' ? 'k' : 's') + '|' + m[2]] = 1; });
+  var out = recs.filter(function (r) { return !gone[optKey(r)] && !kids[r[0] + '|' + r[1]]; }), at = {};
+  out.forEach(function (r, i) { at[optKey(r)] = i; });
+  p.put.forEach(function (r) { var k = optKey(r); if (k in at) out[at[k]] = r; });       // someone else deleted it: leave it deleted
+  p.add.forEach(function (r) { var k = optKey(r); if (!(k in at)) { out.push(r); at[k] = out.length - 1; } });
+  return out;
+}
+function optLabel(p) {
+  var all = p.add.concat(p.put), kinds = {};
+  all.forEach(function (r) { kinds[r[0]] = 1; });
+  if (kinds.b) return 'the announcement';
+  if (kinds.d) return 'the document';
+  if (kinds.k) return 'your acknowledgment';
+  if (kinds.s) return 'your signature';
+  if (p.del.length) return 'the delete';
+  return 'your change';
+}
+function optSaveList() { v21Set('officehub.v21.unsaved', OPT.open.map(function (j) { return { patch: j.patch, held: j.held, label: j.label, at: j.at }; })); }
+function optNote() {
+  var b = $('banner'); if (!b) return;
+  if (!OPT.failed.length) { if (b.dataset.v21) { delete b.dataset.v21; b.style.cursor = ''; b.hidden = true; } return; }
+  var one = OPT.failed.length === 1;
+  b.className = 'banner'; b.dataset.v21 = '1'; b.style.cursor = 'pointer';
+  text(b, 'Didn’t save ' + (one ? OPT.failed[0].label : OPT.failed.length + ' changes') + '. Click here to try again.'); b.hidden = false;
+}
+var mutateV20 = Docs.mutate;
+Docs.mutate = function (tt, fn, adminFn) {
+  if (adminFn || !state || !state.records || store.mode() !== 'google') return mutateV20(tt, fn, adminFn);   // admin setup and local mode: as before
+  var before = state.records, out = fn(JSON.parse(JSON.stringify(before)), state);      // a separate copy: some changes edit records in place
+  if (out === null) return Promise.resolve(state);                                     // refused (the message comes from the caller)
+  var patch = optDiff(before, out);
+  if (!patch.add.length && !patch.put.length && !patch.del.length) return Promise.resolve(state);
+  var shown = {}; Object.keys(state).forEach(function (k) { shown[k] = state[k]; }); shown.records = out; shown.v21shown = 1;
+  optQueue({ patch: patch, held: [], label: optLabel(patch), at: Date.now() });
+  return Promise.resolve(shown);
+};
+function optQueue(job) {
+  OPT.n++; OPT.last = job; OPT.open.push(job); optSaveList();
+  OPT.chain = OPT.chain.then(function () {
+    return mutateV20(t, function (recs) { return optApply(recs, job.patch); });
+  }).then(function (s) {
+    OPT.n--; job.done = true;
+    OPT.open = OPT.open.filter(function (j) { return j !== job; }); optSaveList();
+    job.held.forEach(function (item) { postToOfficeScriptV19(item); }); job.held = [];   // email / phone messages go only after the save landed
+    if (!OPT.n) { refresh(s); optNote(); }
+  }, function (err) {
+    OPT.n--; job.err = String((err && (err.code || err.message)) || err); OPT.failed.push(job); optSaveList(); optNote();
+    if (!OPT.n) { POLL.last = 0; setTimeout(function () { pollNow(true); }, 50); }
+  });
+}
+function optRetry() {
+  if (!OPT.failed.length || !state) return;
+  var jobs = OPT.failed; OPT.failed = []; optNote();
+  OPT.open = OPT.open.filter(function (j) { return jobs.indexOf(j) < 0; });
+  var recs = state.records.slice();
+  jobs.forEach(function (j) { recs = optApply(recs, j.patch); });
+  var shown = {}; Object.keys(state).forEach(function (k) { shown[k] = state[k]; }); shown.records = recs; shown.v21shown = 1;
+  jobs.forEach(function (j) { j.done = false; optQueue(j); });
+  refresh(shown); toast('Saving…');
+}
+if ($('banner')) $('banner').addEventListener('click', function () { if ($('banner').dataset.v21) optRetry(); });
+window.addEventListener('beforeunload', function (e) { if (OPT.n) { e.preventDefault(); e.returnValue = ''; } });
+var pollEditingV20 = pollEditing;
+pollEditing = function () { return OPT.n > 0 || pollEditingV20(); };   // never reload over a change that is still saving
+var postToOfficeScriptV20 = postToOfficeScript;
+postToOfficeScript = function (item) {
+  var job = OPT.last;
+  if (!job || job.done || !OPT.n || !item) return postToOfficeScriptV20(item);
+  var b = V5.beacon;                                                                     // same Phone flag rule as v20
+  if (b && (item.mode === 'hubAnnouncement' || item.mode === 'hubSchedule')) { if (Date.now() - b.t < 30000) item.push = b.push; V5.beacon = null; }
+  job.held.push(item); optSaveList();
+};
+var refreshV20b = refresh;
+refresh = function (s) {
+  if (s && s.records && OPT.failed.length && !s.v21shown) {                             // newer copy from the server: unsaved changes stay on screen
+    var c = {}; Object.keys(s).forEach(function (k) { c[k] = s[k]; });
+    OPT.failed.forEach(function (j) { c.records = optApply(c.records, j.patch); }); c.v21shown = 1; s = c;
+  }
+  refreshV20b(s); if (OPT.failed.length) optNote();
+};
+
+/* the read-receipt / pin step: sent once the announcement is saved, retried until the script answers */
+var ANNQ = { list: v21Get('officehub.v21.annsave') || [], busy: false, timer: 0, tries: 0 };
+v5AfterBulletinSave = function (s) {
+  var p = V5.pending; if (!p || !s || OPT.n > 0 || OPT.failed.length) return;          // waits until the save really landed
+  var id = p.editId, b = null;
+  if (!id) Docs.bulletinsOf(s.records).forEach(function (x) { if (p.before.indexOf(x.id) < 0 && x.title === p.title) id = x.id; });
+  if (!id) { if (Date.now() - p.t > 120000) V5.pending = null; return; }
+  V5.pending = null;
+  var isNew = !p.editId || p.wasSched;
+  Docs.bulletinsOf(s.records).forEach(function (x) { if (x.id === id) b = x; });
+  if (isNew && b && Docs.isLive(b) && p.choice.push && !p.choice.email)                 // Phone without Email: the script sends the notification itself
+    postToOfficeScriptV19({ id: id, title: b.title, message: b.message, url: b.url, mode: 'hubAnnouncement', notifyOffice: false, push: true });
+  ANNQ.list = ANNQ.list.filter(function (x) { return x.id !== id; });
+  ANNQ.list.push({ id: id, isNew: isNew, email: p.choice.email, push: p.choice.push, ack: p.choice.ack, pin: p.choice.pin, wasLive: p.wasLive, at: Date.now() });
+  v21Set('officehub.v21.annsave', ANNQ.list); ANNQ.tries = 0; annSend();
+};
+function annSend() {
+  clearTimeout(ANNQ.timer);
+  ANNQ.list = ANNQ.list.filter(function (x) { return Date.now() - x.at < 86400000; });
+  if (ANNQ.busy || !ANNQ.list.length) { v21Set('officehub.v21.annsave', ANNQ.list); return; }
+  if (!me) { ANNQ.timer = setTimeout(annSend, 3000); return; }
+  ANNQ.busy = true;
+  var x = ANNQ.list[0];
+  hv5('ann.save', { id: x.id, isNew: x.isNew, email: x.email, push: x.push, ack: x.ack, pin: x.pin }).then(function (r) {
+    ANNQ.busy = false;
+    if (!r) {                                                                            // no answer: try again (1 s, 2 s, 5 s, 15 s, then every 30 s)
+      ANNQ.timer = setTimeout(annSend, [1000, 2000, 5000, 15000][ANNQ.tries++] || 30000); return;
+    }
+    ANNQ.tries = 0; ANNQ.list = ANNQ.list.filter(function (y) { return y !== x; }); v21Set('officehub.v21.annsave', ANNQ.list);
+    if (r.ok) { if (x.wasLive && (x.email || x.push)) toast('Saved. Staff were told about the change.'); v5Load(true); }
+    else if (r.code !== 'NOT_FOUND') toast('Saved, but the notification step reported a problem (' + (r.code || 'ERROR') + ').');
+    if (ANNQ.list.length) annSend();
+  });
+}
+
+/* cheap change checks: one small answer instead of three full reloads */
+var STAMP = { last: null, ok: false, at: 0, busy: false };
+function stampCheck() {
+  if (STAMP.busy || document.hidden || !me || !state || store.mode() !== 'google' || STAMP.off) return;
+  STAMP.busy = true;
+  hv5('stamp').then(function (r) {
+    STAMP.busy = false;
+    if (!r || !r.ok || !r.hub) { if (r && !r.ok && r.code) STAMP.off = true; STAMP.ok = false; return; }   // older office script: the 45-second reloads carry on
+    var was = STAMP.last; STAMP.last = r; STAMP.ok = true; STAMP.at = Date.now();
+    if (!was) return;
+    if (r.hub !== was.hub) pollNow(true);
+    if (r.to !== was.to && window.OfficeTimeOff && window.OfficeTimeOff.refresh) window.OfficeTimeOff.refresh(true);
+    if (r.x !== was.x || r.hub !== was.hub) v5Load(true);
+  }, function () { STAMP.busy = false; });
+}
+function stampFresh() { return STAMP.ok && Date.now() - STAMP.at < 60000; }
+window.OfficeHubStampFresh = stampFresh;   // Time Off skips its own 45-second reload while this works
+var pollNowV20 = pollNow;
+pollNow = function (force) { if (!force && stampFresh()) return; return pollNowV20(force); };
+var v5LoadV20 = v5Load;
+v5Load = function (force) {
+  if (!force && V5.loaded && stampFresh()) return Promise.resolve(V5.st);
+  return v5LoadV20(force).then(function (st) {   // an announcement popup that opened before this answer came gets its right button label
+    var ov = $('bulletin-overlay'), bb = ov && !ov.hidden && popQueue[popIndex], a = bb && v5Ann(bb.id);
+    if (bb) text($('bp-ack'), a && a.ack ? 'I’ve read this' : 'Acknowledge');
+    return st;
+  });
+};
+setInterval(stampCheck, 15000);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) setTimeout(stampCheck, 300); });
+window.addEventListener('focus', function () { setTimeout(stampCheck, 300); });
+
+/* reopened after a change did not finish saving: say so (and let the person save it with one click) */
+(function v21Resume() {
+  var saved = v21Get('officehub.v21.unsaved') || [];
+  function go() {
+    if (!state || !me) { setTimeout(go, 1000); return; }
+    if (saved.length) {
+      saved.forEach(function (j) { j.held = j.held || []; OPT.failed.push(j); OPT.open.push(j); });
+      optNote();
+    }
+    if (ANNQ.list.length) annSend();
+    stampCheck();
+  }
+  setTimeout(go, 1500);
+})();

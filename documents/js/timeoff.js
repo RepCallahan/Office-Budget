@@ -204,7 +204,7 @@ function editingNow() {
   return !!document.querySelector('.overlay:not([hidden]):not(#bulletin-overlay)');
 }
 function refreshRemote(force) {
-  if (!SYNC.loaded || SYNC.failed || SYNC.off || !SYNC.cfg || SYNC.saving || SYNC.timer || SYNC.loading) return Promise.resolve(false);
+  if (!SYNC.loaded || SYNC.failed || SYNC.off || !SYNC.cfg || SYNC.saving || SYNC.timer || SYNC.loading || SYNC.unsaved) return Promise.resolve(false);   // v21: an unsaved change is never replaced
   if (!force && Date.now() - SYNC.lastFetch < 20000) return Promise.resolve(false);
   if (!force && editingNow()) return Promise.resolve(false);
   SYNC.lastFetch = Date.now();
@@ -300,16 +300,33 @@ function flushSave() {
   }
   attempt().then(function () {
     SYNC.saving = false;
+    if (SYNC.unsaved) { SYNC.unsaved = false; SYNC.fails = 0; toNote(''); toast('Saved'); }   // v21
     flushNotify();
     if (SYNC.again) return flushSave();
     if (merged) afterLoad();
   }, function (err) {
     SYNC.saving = false;
     var c = errCode(err);
-    toast(c === 'TOO_BIG' ? 'Time Off data is too large to save. Use Settings › Time Off › Clean up history.' : 'Couldn’t save to Office Hub storage (' + c + '). Your last change may not be saved; reopen Office Hub and try again.');
+    if (c === 'TOO_BIG') toast('Time Off data is too large to save. Use Settings › Time Off › Clean up history.');
+    else {   // v21: keep the change on screen, try again on its own, and say so until it is saved
+      SYNC.unsaved = true; SYNC.fails = (SYNC.fails || 0) + 1;
+      toNote('Didn’t save your Time Off change yet (' + c + '). Trying again… Click here to try now.');
+      clearTimeout(SYNC.retryT);
+      SYNC.retryT = setTimeout(function () { if (SYNC.unsaved && !SYNC.saving) flushSave(); }, [3000, 8000, 20000, 45000][Math.min(SYNC.fails, 4) - 1]);
+    }
     if (SYNC.again) flushSave();
   });
 }
+/* v21: the "didn't save" note uses the Hub's existing warning banner. */
+function toNote(msg) {
+  var b = document.getElementById('banner'); if (!b) { if (msg) toast(msg); return; }
+  if (!msg) { if (b.dataset.v21to) { delete b.dataset.v21to; b.style.cursor = ''; b.hidden = true; } return; }
+  b.className = 'banner'; b.textContent = msg; b.dataset.v21to = '1'; b.style.cursor = 'pointer'; b.hidden = false;
+}
+document.addEventListener('click', function (e) {
+  var b = e.target && e.target.closest ? e.target.closest('#banner') : null;
+  if (b && b.dataset.v21to && SYNC.unsaved && !SYNC.saving) { clearTimeout(SYNC.retryT); flushSave(); }
+});
 /* Emails: queued by notify(), posted to the Apps Script after the save that contains the change. */
 function flushNotify() {
   if (!SYNC.queue.length || !SYNC.cfg || !window.Docs || !Docs.postOfficeRequest) return;
@@ -1563,7 +1580,7 @@ document.addEventListener('change', function (e) {
 st = normalize(seed());
 /* v19: refresh in the background on every page (not only Time Off and Overview) about every 45 seconds while open,
    and right away when the window comes back into view. */
-setInterval(function () { if (!document.hidden) refreshRemote(false); }, 45000);
+setInterval(function () { if (!document.hidden && !(window.OfficeHubStampFresh && window.OfficeHubStampFresh())) refreshRemote(false); }, 45000);   // v21: skipped while the Hub's quick change check is working
 document.addEventListener('visibilitychange', function () { if (!document.hidden) refreshRemote(false); });
 window.addEventListener('focus', function () { refreshRemote(false); });
 
