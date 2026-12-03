@@ -186,7 +186,8 @@ function loadRemote() {
   SYNC.loading = cloudCfg().then(function (cfg) {
     if (!cfg) { SYNC.off = true; return; }
     try { if (window.t && window.t.board) window.t.board('url').then(function (b) { if (b && b.url) SYNC.boardUrl = b.url; }, function () {}); } catch (e) {}
-    return OfficeCloud.getWithClaim(cfg, TO_APP).then(function (r) {
+    var pre = SYNC.pre; SYNC.pre = null;   // v24: the one-trip answer already carried this
+    return (pre ? Promise.resolve(pre) : OfficeCloud.getWithClaim(cfg, TO_APP)).then(function (r) {
       SYNC.rev = r.rev; SYNC.lastFetch = Date.now(); SYNC.failed = false; SYNC.off = false;
       if (r.has) { adoptObj(JSON.parse(r.body)); SYNC.base = r.body; }
       else { adoptObj(seed()); SYNC.base = null; SYNC.loaded = true; sync(); save(); } // first open creates the record
@@ -1587,6 +1588,8 @@ window.addEventListener('focus', function () { refreshRemote(false); });
 window.OfficeTimeOff = {
   /** Called by the Hub after it knows who you are and who is on the board. Starts loading Time Off data. */
   ready: function () { sync(); refreshNav(); loadRemote(); },
+  /** v24: hand over the Time Off data that came with the Hub's one-trip answer (call before ready). */
+  prime: function (cfg, r) { if (cfg && r && !SYNC.loaded && !SYNC.loading) { SYNC.cfg = cfg; SYNC.pre = { has: !!r.has, staged: !!r.staged, rev: Number(r.rev) || 0, body: r.has ? String(r.body || '') : '', hash: r.hash || '' }; } },
   /** Called by the Hub's showSection for every section change. */
   show: function (name) {
     cur = SECTIONS[name] ? name : null;

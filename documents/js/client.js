@@ -1,5 +1,15 @@
 /* global TrelloPowerUp, Docs */
 /** Connector: one board-header button that opens the fullscreen Office Hub window. */
+/* v24: Trello can ask for the header button again and again (board redraws, reconnects). Reuse the answer for 60 seconds. */
+var ALERT_MEMO = { at: 0, id: '', p: null };
+function loadMemo(t, boardId) {
+  var now = Date.now();
+  if (ALERT_MEMO.p && ALERT_MEMO.id === boardId && now - ALERT_MEMO.at < 60000) return ALERT_MEMO.p;
+  var p = Docs.loadForAlerts(t, boardId);
+  ALERT_MEMO = { at: now, id: boardId, p: p };
+  p.then(null, function () { if (ALERT_MEMO.p === p) ALERT_MEMO = { at: 0, id: '', p: null }; });
+  return p;
+}
 TrelloPowerUp.initialize({
   'board-buttons': function (t) {
     var fallback = [{
@@ -20,7 +30,7 @@ TrelloPowerUp.initialize({
     return Docs.whoAmI(t).then(function (me) {
       var id = me && me.id;
       var boardId = Docs.boardIdOf(t);
-      return Docs.loadForAlerts(t, boardId).then(function (state) {
+      return loadMemo(t, boardId).then(function (state) {
         var recs = state.records;
         var info = Docs.maybeAlert(t, recs, id, boardId);
         // Announcements is the default page. Open All Documents only when the

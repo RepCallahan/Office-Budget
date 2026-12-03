@@ -34,7 +34,7 @@
   var LIMIT = 4096;          // Trello's per-scope cap
   var CAP = 3900;            // what we allow ourselves (leaves headroom for Trello's wrapper)
   var WARN_RATIO = 0.8;
-  var ASSET_VERSION = '20261202c';
+  var ASSET_VERSION = '20261203a';
   var MAX = { title: 80, url: 300, desc: 140, name: 60, message: 400 };
   var MAX_FULL_ANNOUNCEMENTS = 12; // newest + all still-active keep a full message body
   var TRIMMED_MESSAGE = 80;        // older ended announcements are shortened to this
@@ -1117,8 +1117,17 @@
       Cloud.rememberUrl(st.link);
       return Promise.resolve();
     }
+    function storePrime(cfg, r) {   // v24: the Hub data arrived inside the one-trip answer
+      st.cfg = cfg; st.mode = 'google';
+      Cloud.rememberUrl(cfg.u);
+      st.rev = r.rev;
+      var state = fromCloud(r.has ? r : { has: false, rev: r.rev }, st.cfg);
+      writeAlertCache(boardIdOf(t), state);
+      return state;
+    }
     return {
       load: storeLoad,
+      prime: storePrime,
       save: storeSave,
       setLink: setLink,
       mode: function () { return st.mode; },

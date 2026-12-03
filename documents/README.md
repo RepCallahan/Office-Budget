@@ -2,7 +2,15 @@
 
 A free, private Trello Power-Up. It adds an **Office Hub** button to the board header. It opens a full-screen window where staff find office announcements first, then documents and memos (kept on Google Drive). Click **Open** to read a Google Drive file inside the app (with a Back button, a small Open in new tab link, and the Sign button if a signature is needed). Links that are not Google Drive files still open in a new tab.
 
-Version: `20261202c`
+Version: `20261203a`
+
+## New in v24: opens much faster
+
+Works best with the **Phone Addon v9** in the Office Budget email script. Without it, Office Hub opens exactly as v23 did (just not faster).
+
+- Office Hub used to ask the office script for things one after another (the Hub, staff emails, a cleanup, the Hub again, Time Off, announcement states) before it was ready. v24 asks once and gets all of it back together, while Trello is answering who you are and who is on the board at the same time. The loading screen is the same. You always see fresh data, never a saved copy.
+- The "people who left" cleanup now runs only when it has something to remove, and after the screen is up.
+- Housekeeping: the 15-second change check backs off after failures and slows down when nobody has touched the window for 5 minutes; the board button reuses its answer for 60 seconds instead of downloading the Hub data again on every Trello redraw.
 
 ## New in v23: short pairing codes for the phone app
 
@@ -33,7 +41,7 @@ Everything below needs the **Phone Addon v5** in the Office Budget email script.
 - **District Days** (Time Off Settings > Time Off tab): add a District Day like a custom holiday (name, date or range, note). It shows as a navy row on the Time Off calendar for everyone, and on the phone app's Today and District Day tabs. It is not a day off.
 - **Settings > Phone notifications for the office (administrators):** office quiet hours (default on, 9 PM to 7 AM: only Urgent comes through, the rest arrives in the morning), how many days staff phones stay unlocked (default 30), and a new **Reminders** alert (time off tomorrow, please-read reminders).
 
-Install: upload this `documents` folder to the Office-Budget repository, then point the Power-Up connector to `.../documents/index.html?v=20261202c`, and open Office Hub once.
+Install: upload this `documents` folder to the Office-Budget repository, then point the Power-Up connector to `.../documents/index.html?v=20261203a`, and open Office Hub once.
 
 ## New in v19: phone notification settings, auto refresh, profile pictures, people who left
 
@@ -97,9 +105,9 @@ With Google storage, announcement history is kept in full (up to about 300,000 c
 
 ## Setup (about 5 minutes)
 
-1. **Upload to GitHub.** Unzip. You get one folder named `documents`. Open the **RepCallahan/Office-Budget** repository > **Add file > Upload files**, drag the whole `documents` folder in, and click **Commit changes**. (Your other apps are not touched.) Wait 1–2 minutes, then check that https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261202c opens.
+1. **Upload to GitHub.** Unzip. You get one folder named `documents`. Open the **RepCallahan/Office-Budget** repository > **Add file > Upload files**, drag the whole `documents` folder in, and click **Commit changes**. (Your other apps are not touched.) Wait 1–2 minutes, then check that https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261203a opens.
 2. **Create the Power-Up.** Go to https://trello.com/power-ups/admin and click **New**. Name it **Office Hub**, pick your workspace, and for **Iframe connector URL** paste:
-   `https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261202c`
+   `https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261203a`
 3. **Turn on the capability.** Open the **Capabilities** tab, turn on **board-buttons** only, and save.
 4. **Add it to the board.** Open the office board > **Power-Ups > Custom** > **Add** Office Hub. Click **Office Hub** in the board header.
 5. **Calvin opens it first.** Because his Trello name contains "Callahan", he is automatically set as the document admin on first open. (If it does not, go to Settings > **Make me the document admin**.)
@@ -165,4 +173,4 @@ Staff do not see each other's signatures in the app. That is hidden from view, n
 
 ## Updating later
 
-Replace the changed files in the `documents/` folder of the repository, change the version tag (`20261202c`) in `index.html`, `documents.html`, `bulletin-popup.html`, `js/docs.js`, and in the Power-Up's Iframe connector URL, and commit. Paste Office-Budget-Email-v10-TimeOff.txt into the existing Apps Script project and deploy it as a new version of the same deployment. (v10 keeps everything in v9 and adds Time Off email and the Outlook feed.)
+Replace the changed files in the `documents/` folder of the repository, change the version tag (`20261203a`) in `index.html`, `documents.html`, `bulletin-popup.html`, `js/docs.js`, and in the Power-Up's Iframe connector URL, and commit. Paste Office-Budget-Email-v10-TimeOff.txt into the existing Apps Script project and deploy it as a new version of the same deployment. (v10 keeps everything in v9 and adds Time Off email and the Outlook feed.)

@@ -815,6 +815,7 @@ function renderDemoRemovalCard() {
 function runMemberPurge(keepMembers) {
   var list = keepMembers || members || [];
   var ids = list.map(function (m) { return m && m.id; }).filter(Boolean);
+  if (!ids.length) return Promise.resolve();   // v24: never clean up against an empty people list
   if (state && state.google) {
     return staffEmailApiThen(function (api) {
       if (!api || !api.prune) return null;
@@ -1728,11 +1729,55 @@ $('cloud-form').addEventListener('submit', function (e) {
   }));
 });
 
+/* ---------- v24: one trip to the office script (Phone Addon v9 "boot") ----------
+   Before this, the Hub asked the office script for the Hub data, staff emails, a cleanup, the Hub data again, Time Off
+   and the announcement states one after another. Now it asks once (hub.v5 boot), at the same time as Trello answers
+   who you are and who is on the board. Everything is fresh from the office script. If the script is older, or the
+   answer is not usable, it falls back to exactly the old steps. */
+var BOOT = null;
+function bootFetch(cfg, who, keep) {
+  var payload = { a: 'hub.v5', op: 'boot', key: cfg.s, actorId: who.id,
+    ids: keep.map(function (m) { return m && m.id; }).filter(Boolean),
+    members: keep.map(function (m) { return { id: m.id, name: m.name, fullName: m.fullName, username: m.username }; }) };
+  var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+  var timer = ctl ? setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 20000) : null;
+  var opts = { method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: 'OFFICEPHONE1:' + JSON.stringify(payload) };
+  if (ctl) opts.signal = ctl.signal;
+  return fetch(cfg.u, opts).then(function (r) { return r.text(); })
+    .then(function (txt) { try { return JSON.parse(txt); } catch (e) { return null; } })
+    .catch(function () { return null; })
+    .then(function (b) { if (timer) clearTimeout(timer); return b; });
+}
+function bootAll() {
+  var cfgP = (typeof OfficeCloud !== 'undefined' && OfficeCloud.getConfig) ? OfficeCloud.getConfig(t).catch(function () { return null; }) : Promise.resolve(null);
+  var rest = Promise.all([Docs.whoAmI(t), Docs.boardMembers(t), Docs.workspaceOrBoardMembers(t)]);
+  return Promise.all([cfgP, rest]).then(function (r) {
+    var cfg = r[0], who = r[1][0], mem = r[1][1] || [], roster = r[1][2] || { source: 'board', members: mem };
+    function legacy() { return store.load().then(function (s) { return [s, who, r[1][1], r[1][2]]; }); }
+    if (window.__noBoot || window.__staffEmailApi || !cfg || typeof OfficeCloud === 'undefined' || !OfficeCloud.isOn(cfg) || !cfg.u || !cfg.s || !who || !who.id || !store.prime) return legacy();
+    var keep = (roster.members && roster.members.length) ? roster.members : mem;
+    return bootFetch(cfg, who, keep).then(function (b) {
+      if (!b || !b.ok || !b.hub || !b.hub.ok || !b.emails || typeof b.emails !== 'object') return legacy();
+      var s;
+      try { s = store.prime(cfg, b.hub); } catch (e) { return legacy(); }
+      b.cfg = cfg; BOOT = b;
+      return [s, who, r[1][1], r[1][2]];
+    });
+  });
+}
+function bgPurge() {   // the "people who left" cleanup: only when the script said it has something to remove
+  if (!BOOT || !BOOT.purge || !BOOT.purge.needed || !(isAdmin() && canWrite)) return;
+  var keep = purgeKeepMembers && purgeKeepMembers.length ? purgeKeepMembers : members;
+  if (!keep || !keep.length) return;
+  runMemberPurge(keep).then(function () { if (!pollEditing()) renderAll(); });
+}
+
 /* ---------- start ---------- */
 t.render(function () {
   canWrite = typeof t.memberCanWriteToModel === 'function' ? t.memberCanWriteToModel('board') : true;
   renderChips();
-  return Promise.all([store.load(), Docs.whoAmI(t), Docs.boardMembers(t), Docs.workspaceOrBoardMembers(t)]).then(function (res) {
+  return bootAll().then(function (res) {
     state = res[0]; me = res[1]; members = res[2] || [];
     var roster = res[3] || { source: 'board', members: members };
     membershipSource = roster.source || 'board';
@@ -1765,6 +1810,7 @@ t.render(function () {
       }).catch(function () {});
     }
   }).then(function () {
+    if (BOOT) { applyStaffEmailResult({ ok: true, emails: BOOT.emails }); return; }   // v24: came with the one-trip answer; the cleanup (if any) runs after the screen is up
     return loadStaffEmails().then(function () {
       if (isAdmin() && canWrite) {
         return runMemberPurge(purgeKeepMembers && purgeKeepMembers.length ? purgeKeepMembers : members);
@@ -1774,11 +1820,13 @@ t.render(function () {
     if (me) Docs.rememberOpen(t, state.records, me.id);
     renderAll();
     renderSidebarUser(); // signed-in member at the bottom of the sidebar
+    if (BOOT && BOOT.to && BOOT.to.ok && window.OfficeTimeOff && window.OfficeTimeOff.prime) window.OfficeTimeOff.prime(BOOT.cfg, BOOT.to);
     if (window.OfficeTimeOff) window.OfficeTimeOff.ready(); // Time Off: loads office-wide data from Google storage
     showSection((window.OfficeTimeOff && window.OfficeTimeOff.requestedSection()) || Docs.requestedSection());
     hideLoader();
     maybePromptStaffEmail();
-    v5Load(true);   // v20
+    if (BOOT && BOOT.v5 && BOOT.v5.ok && BOOT.v5.ann) v5Prime(BOOT.v5); else v5Load(true);   // v20 (v24: usually already in the one-trip answer)
+    bgPurge();
   }).catch(function (err) {
     hideLoader();
     showBanner(err && err.cloud ? Docs.saveErrorMessage(err) : 'Could not load documents. Close and reopen this window.');
@@ -2296,13 +2344,14 @@ function stampCheck() {
   STAMP.busy = true;
   hv5('stamp').then(function (r) {
     STAMP.busy = false;
+    STAMP.fail = (r && r.ok && r.hub) ? 0 : (STAMP.fail || 0) + 1;
     if (!r || !r.ok || !r.hub) { if (r && !r.ok && r.code) STAMP.off = true; STAMP.ok = false; return; }   // older office script: the 45-second reloads carry on
     var was = STAMP.last; STAMP.last = r; STAMP.ok = true; STAMP.at = Date.now();
     if (!was) return;
     if (r.hub !== was.hub) pollNow(true);
     if (r.to !== was.to && window.OfficeTimeOff && window.OfficeTimeOff.refresh) window.OfficeTimeOff.refresh(true);
     if (r.x !== was.x || r.hub !== was.hub) v5Load(true);
-  }, function () { STAMP.busy = false; });
+  }, function () { STAMP.busy = false; STAMP.fail = (STAMP.fail || 0) + 1; });
 }
 function stampFresh() { return STAMP.ok && Date.now() - STAMP.at < 60000; }
 window.OfficeHubStampFresh = stampFresh;   // Time Off skips its own 45-second reload while this works
@@ -2317,7 +2366,7 @@ v5Load = function (force) {
     return st;
   });
 };
-setInterval(stampCheck, 15000);
+setInterval(function () { stampCheckPaced(); }, 15000);   // v24: backs off after failures, slows down when nobody is using the window
 document.addEventListener('visibilitychange', function () { if (!document.hidden) setTimeout(stampCheck, 300); });
 window.addEventListener('focus', function () { setTimeout(stampCheck, 300); });
 
@@ -2416,3 +2465,26 @@ var v5RenderOfficeV22 = v5RenderOffice;
 v5RenderOffice = function () { v5RenderOfficeV22(); pc8Render(); };
 var renderSettingsForRoleV22 = renderSettingsForRole;
 renderSettingsForRole = function () { renderSettingsForRoleV22(); v5Load(false).then(pc8Render); };
+
+/* ---------- v24: one-trip load helpers, calmer background checks ---------- */
+function v5Prime(res) {   // the announcement states that came with the one-trip answer (same as a v5Load answer)
+  V5.loaded = Date.now();
+  V5.ok = !!(res && res.ok && res.ann); V5.st = V5.ok ? res : null;
+  if (V5.ok) {
+    renderAll(); v5MarkShown();
+    if (document.querySelector('[data-section-panel="settings"]:not([hidden])')) v5RenderOffice();
+    var ov = $('bulletin-overlay'), bb = ov && !ov.hidden && popQueue[popIndex], a = bb && v5Ann(bb.id);
+    if (bb) text($('bp-ack'), a && a.ack ? 'I’ve read this' : 'Acknowledge');
+  }
+}
+var PACE = { n: 0, skip: 0, at: Date.now() };
+['pointerdown', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) {
+  document.addEventListener(ev, function () { PACE.at = Date.now(); }, { passive: true, capture: true });
+});
+function stampCheckPaced() {
+  var f = STAMP.fail || 0;
+  if (f && PACE.skip++ < Math.min(8, f * 2)) return;   // after failures: wait 30 s, 60 s ... up to 2 minutes between tries
+  PACE.skip = 0;
+  if (Date.now() - PACE.at > 300000 && (++PACE.n % 3) !== 0) return;   // nobody has touched the window for 5 minutes: every 45 seconds
+  stampCheck();
+}
