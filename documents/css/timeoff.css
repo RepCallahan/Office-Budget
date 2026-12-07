@@ -434,3 +434,17 @@
 .to-scope .mcal-bar.dd { background: var(--navy); color: #fff; }
 .to-scope .mcal-dd-label { font-size: 11px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--navy); }
 .to-scope .legend .lg.dd { background: var(--navy); border-color: var(--navy); }
+
+/* ---------- v25: Add to my Calendar link (same look as the other buttons) ---------- */
+.to-scope a.ics-add { display: inline-flex; align-items: center; text-decoration: none; }
+
+/* ---------- v26: coverage for administrators (red only for the warning) ---------- */
+.to-scope .cov-note { margin: 6px 0 0; }
+.to-scope .cov-part { color: #9a4f00; background: #fff8ec; border: 1px solid #f3c58a; border-radius: var(--radius-sm); padding: 9px 12px; font-weight: 550; font-size: 13px; }
+.to-scope .cov-ov { margin-top: 8px; }
+.to-scope .cov-ov-h { font-size: 12px; font-weight: 650; color: var(--navy); margin: 0 0 4px; }
+.to-scope .pend-main:has(.cov-ov) { flex: 1 1 auto; }
+.to-scope .cov-tbl th, .to-scope .cov-tbl td { font-size: 12.5px; padding: 6px 8px; white-space: normal; vertical-align: top; }
+.to-scope .cov-tbl .badge { white-space: nowrap; }
+.to-scope .cov-tbl tr.cov-self td { background: var(--navy-soft); }
+.dialog .cov-tbl th, .dialog .cov-tbl td { font-size: 12px; }
