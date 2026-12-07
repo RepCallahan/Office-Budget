@@ -2,7 +2,7 @@
 
 A free, private Trello Power-Up. It adds an **Office Hub** button to the board header. It opens a full-screen window where staff find office announcements first, then documents and memos (kept on Google Drive). Click **Open** to read a Google Drive file inside the app (with a Back button, a small Open in new tab link, and the Sign button if a signature is needed). Links that are not Google Drive files still open in a new tab.
 
-Version: `20261207d`
+Version: `20261207e`
 
 ## New in v24: opens much faster
 
@@ -41,7 +41,7 @@ Everything below needs the **Phone Addon v5** in the Office Budget email script.
 - **District Days** (Time Off Settings > Time Off tab): add a District Day like a custom holiday (name, date or range, note). It shows as a navy row on the Time Off calendar for everyone, and on the phone app's Today and District Day tabs. It is not a day off.
 - **Settings > Phone notifications for the office (administrators):** office quiet hours (default on, 9 PM to 7 AM: only Urgent comes through, the rest arrives in the morning), how many days staff phones stay unlocked (default 30), and a new **Reminders** alert (time off tomorrow, please-read reminders).
 
-Install: upload this `documents` folder to the Office-Budget repository, then point the Power-Up connector to `.../documents/index.html?v=20261207d`, and open Office Hub once.
+Install: upload this `documents` folder to the Office-Budget repository, then point the Power-Up connector to `.../documents/index.html?v=20261207e`, and open Office Hub once.
 
 ## New in v19: phone notification settings, auto refresh, profile pictures, people who left
 
@@ -105,9 +105,9 @@ With Google storage, announcement history is kept in full (up to about 300,000 c
 
 ## Setup (about 5 minutes)
 
-1. **Upload to GitHub.** Unzip. You get one folder named `documents`. Open the **RepCallahan/Office-Budget** repository > **Add file > Upload files**, drag the whole `documents` folder in, and click **Commit changes**. (Your other apps are not touched.) Wait 1–2 minutes, then check that https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261207d opens.
+1. **Upload to GitHub.** Unzip. You get one folder named `documents`. Open the **RepCallahan/Office-Budget** repository > **Add file > Upload files**, drag the whole `documents` folder in, and click **Commit changes**. (Your other apps are not touched.) Wait 1–2 minutes, then check that https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261207e opens.
 2. **Create the Power-Up.** Go to https://trello.com/power-ups/admin and click **New**. Name it **Office Hub**, pick your workspace, and for **Iframe connector URL** paste:
-   `https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261207d`
+   `https://repcallahan.github.io/Office-Budget/documents/index.html?v=20261207e`
 3. **Turn on the capability.** Open the **Capabilities** tab, turn on **board-buttons** only, and save.
 4. **Add it to the board.** Open the office board > **Power-Ups > Custom** > **Add** Office Hub. Click **Office Hub** in the board header.
 5. **Calvin opens it first.** Because his Trello name contains "Callahan", he is automatically set as the document admin on first open. (If it does not, go to Settings > **Make me the document admin**.)
@@ -173,7 +173,7 @@ Staff do not see each other's signatures in the app. That is hidden from view, n
 
 ## Updating later
 
-Replace the changed files in the `documents/` folder of the repository, change the version tag (`20261207d`) in `index.html`, `documents.html`, `bulletin-popup.html`, `js/docs.js`, and in the Power-Up's Iframe connector URL, and commit. Paste Office-Budget-Email-v10-TimeOff.txt into the existing Apps Script project and deploy it as a new version of the same deployment. (v10 keeps everything in v9 and adds Time Off email and the Outlook feed.)
+Replace the changed files in the `documents/` folder of the repository, change the version tag (`20261207e`) in `index.html`, `documents.html`, `bulletin-popup.html`, `js/docs.js`, and in the Power-Up's Iframe connector URL, and commit. Paste Office-Budget-Email-v10-TimeOff.txt into the existing Apps Script project and deploy it as a new version of the same deployment. (v10 keeps everything in v9 and adds Time Off email and the Outlook feed.)
 
 
 ## v25 Calendar fix (Dec 7, 2026)
@@ -193,6 +193,13 @@ Replace the changed files in the `documents/` folder of the repository, change t
 - Version tag `20261207b`.
 
 
+## v29 Urgent checkbox on announcements (Dec 7, 2026)
+
+- Post / Edit announcement: new **Urgent** checkbox under Options (same checkbox style). Off unless ticked.
+- Only when it is ticked does the phone notification go out as Urgent. When it is not ticked, the notification is never Urgent (people who chose Silent still get Silent).
+- Needs Phone Addon v15 (Office Budget Email project). Announcements saved before v15 keep their old behaviour. Nothing stored is changed or moved.
+- Version tag `20261207e`.
+
 ## v27 Admin-only policies + Acknowledged column (Dec 7, 2026)
 
 - Time Off Settings › Policies › Edit policy: new **Only for admins** switch (`policy.adminOnly`, missing = off). The policy list shows an "Admins only" badge.
@@ -200,4 +207,4 @@ Replace the changed files in the `documents/` folder of the repository, change t
 - An admin's own request on an admin-only policy is approved right away. It shows on the office calendar (staff hover shows only the policy name, as for every policy) and in the subscribed calendar feed as "Name – Policy".
 - Coverage: admin-only entries never count as out of the office. Same Coverage v1 logic as Phone Addon v12.
 - Announcement "Who opened and confirmed" details: new **Acknowledged** column from the card's "Acknowledged by" data (Docs.acksOf), even when "Ask staff to confirm" is off. Admins are marked "Admin". People who acknowledged but aren't in the list (e.g. the admin who posted it) are added below it, marked "not in the count", so the opened and confirmed counts don't change.
-- Version tag `20261207d`.
+- Version tag `20261207e`.

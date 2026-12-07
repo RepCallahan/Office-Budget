@@ -1981,6 +1981,7 @@ openBullForm = function (id) {
     if (live) { $('b-notify-office').checked = false; $('b5-push').checked = false; }
     else $('b5-push').checked = a ? !!a.p : true;
     $('b5-ack').checked = !!(a && a.ack); $('b5-pin').checked = v5Pinned(id);
+    if ($('b29-urgent')) { $('b29-urgent').checked = !!(id && a && a.u); $('b29-urgent-wrap').hidden = !on; }   // v29: Urgent, off by default for new announcements
   }
 };
 var saveBulletinV19 = saveBulletin;
@@ -1990,9 +1991,9 @@ saveBulletin = function (opts) {
   if (id) Docs.bulletinsOf(state.records).forEach(function (x) { if (x.id === id) existing = x; });
   var wasLive = !!(existing && Docs.isLive(existing)), wasSched = !!(existing && Docs.isScheduled(existing));
   if (!V5.ok) return saveBulletinV19(opts);
-  var choice = { email: $('b-notify-office').checked, push: $('b5-push').checked, ack: $('b5-ack').checked, pin: $('b5-pin').checked };
+  var choice = { email: $('b-notify-office').checked, push: $('b5-push').checked, ack: $('b5-ack').checked, pin: $('b5-pin').checked, urgent: !!($('b29-urgent') && $('b29-urgent').checked) };   // v29
   V5.pending = { choice: choice, editId: id, wasLive: wasLive, wasSched: wasSched, title: $('b-title').value.trim(), t: Date.now(), before: Docs.bulletinsOf(state.records).map(function (x) { return x.id; }) };
-  V5.beacon = { push: choice.push, t: Date.now() };
+  V5.beacon = { push: choice.push, urgent: !!choice.urgent, t: Date.now() };   // v29
   if (wasLive) $('b-notify-office').checked = !!existing.notifyOffice;   // the record keeps its original Email flag; the edit email is sent below
   saveBulletinV19(opts);
   if (wasLive) $('b-notify-office').checked = choice.email;
@@ -2006,7 +2007,7 @@ function v5AfterBulletinSave(s) {   // called by refresh() once the save landed
   V5.pending = null;
   if (!id) return;
   var isNew = !p.editId || p.wasSched;
-  hv5('ann.save', { id: id, isNew: isNew, email: p.choice.email, push: p.choice.push, ack: p.choice.ack, pin: p.choice.pin }).then(function (r) {
+  hv5('ann.save', { id: id, isNew: isNew, email: p.choice.email, push: p.choice.push, ack: p.choice.ack, pin: p.choice.pin, urgent: !!p.choice.urgent }).then(function (r) {
     if (r && r.ok) { if (p.wasLive && (p.choice.email || p.choice.push)) toast('Saved. Staff were told about the change.'); v5Load(true); }
     else if (r) toast('Saved, but the notification step reported a problem (' + (r.code || 'ERROR') + ').');
   });
@@ -2014,7 +2015,7 @@ function v5AfterBulletinSave(s) {   // called by refresh() once the save landed
 var postToOfficeScriptV19 = postToOfficeScript;
 postToOfficeScript = function (item) {   // the email message tells the script whether a phone notification was chosen
   var b = V5.beacon;
-  if (b && item && (item.mode === 'hubAnnouncement' || item.mode === 'hubSchedule')) { if (Date.now() - b.t < 30000) item.push = b.push; V5.beacon = null; }
+  if (b && item && (item.mode === 'hubAnnouncement' || item.mode === 'hubSchedule')) { if (Date.now() - b.t < 30000) { item.push = b.push; if (b.urgent != null) item.urgent = !!b.urgent; } V5.beacon = null; }
   return postToOfficeScriptV19(item);
 };
 var refreshV19 = refresh;
@@ -2311,7 +2312,7 @@ postToOfficeScript = function (item) {
   var job = OPT.last;
   if (!job || job.done || !OPT.n || !item) return postToOfficeScriptV20(item);
   var b = V5.beacon;                                                                     // same Phone flag rule as v20
-  if (b && (item.mode === 'hubAnnouncement' || item.mode === 'hubSchedule')) { if (Date.now() - b.t < 30000) item.push = b.push; V5.beacon = null; }
+  if (b && (item.mode === 'hubAnnouncement' || item.mode === 'hubSchedule')) { if (Date.now() - b.t < 30000) { item.push = b.push; if (b.urgent != null) item.urgent = !!b.urgent; } V5.beacon = null; }
   job.held.push(item); optSaveList();
 };
 var refreshV20b = refresh;
@@ -2334,9 +2335,9 @@ v5AfterBulletinSave = function (s) {
   var isNew = !p.editId || p.wasSched;
   Docs.bulletinsOf(s.records).forEach(function (x) { if (x.id === id) b = x; });
   if (isNew && b && Docs.isLive(b) && p.choice.push && !p.choice.email)                 // Phone without Email: the script sends the notification itself
-    postToOfficeScriptV19({ id: id, title: b.title, message: b.message, url: b.url, mode: 'hubAnnouncement', notifyOffice: false, push: true });
+    postToOfficeScriptV19({ id: id, title: b.title, message: b.message, url: b.url, mode: 'hubAnnouncement', notifyOffice: false, push: true, urgent: !!p.choice.urgent });
   ANNQ.list = ANNQ.list.filter(function (x) { return x.id !== id; });
-  ANNQ.list.push({ id: id, isNew: isNew, email: p.choice.email, push: p.choice.push, ack: p.choice.ack, pin: p.choice.pin, wasLive: p.wasLive, at: Date.now() });
+  ANNQ.list.push({ id: id, isNew: isNew, email: p.choice.email, push: p.choice.push, ack: p.choice.ack, pin: p.choice.pin, urgent: !!p.choice.urgent, wasLive: p.wasLive, at: Date.now() });
   v21Set('officehub.v21.annsave', ANNQ.list); ANNQ.tries = 0; annSend();
 };
 function annSend() {
@@ -2346,7 +2347,7 @@ function annSend() {
   if (!me) { ANNQ.timer = setTimeout(annSend, 3000); return; }
   ANNQ.busy = true;
   var x = ANNQ.list[0];
-  hv5('ann.save', { id: x.id, isNew: x.isNew, email: x.email, push: x.push, ack: x.ack, pin: x.pin }).then(function (r) {
+  hv5('ann.save', { id: x.id, isNew: x.isNew, email: x.email, push: x.push, ack: x.ack, pin: x.pin, urgent: !!x.urgent }).then(function (r) {
     ANNQ.busy = false;
     if (!r) {                                                                            // no answer: try again (1 s, 2 s, 5 s, 15 s, then every 30 s)
       ANNQ.timer = setTimeout(annSend, [1000, 2000, 5000, 15000][ANNQ.tries++] || 30000); return;
