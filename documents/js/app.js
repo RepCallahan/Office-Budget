@@ -1762,6 +1762,7 @@ function bootAll() {
       var s;
       try { s = store.prime(cfg, b.hub); } catch (e) { return legacy(); }
       b.cfg = cfg; BOOT = b;
+      if (b.cal && b.cal.base) window.OH_CAL = { base: String(b.cal.base) };   // v25: calendar links go through the office Worker
       return [s, who, r[1][1], r[1][2]];
     });
   });

@@ -979,42 +979,200 @@ function applyCalSearch() {
 
 /* ---------- Outlook subscription (.ics) ---------- */
 function feedToken() { return (st.settings && st.settings.feedToken) || ''; }
-function feedUrl() { if (!SYNC.cfg || !feedToken()) return ''; return SYNC.cfg.u + '?feed=timeoff.ics&token=' + encodeURIComponent(feedToken()); }
+function calBase() { var c = window.OH_CAL; return (c && /^https:\/\/[A-Za-z0-9.\-]+\.[A-Za-z]{2,}(:\d+)?$/.test(String(c.base || ''))) ? String(c.base) : ''; }   // v25: the office Worker (from the office script)
+function feedUrl() { if (!feedToken()) return ''; var b = calBase(); if (b) return b + '/timeoff.ics?token=' + encodeURIComponent(feedToken()); if (!SYNC.cfg) return ''; return SYNC.cfg.u + '?feed=timeoff.ics&token=' + encodeURIComponent(feedToken()); }
+function feedWebcal() { var u = feedUrl(); return calBase() && u ? u.replace(/^https:\/\//, 'webcal://') : ''; }
 function icsCard() {
-  return '<div class="card" id="ics-card"><div class="card-head"><h2>Subscribe in Outlook (.ics)</h2><span class="badge">Read-only feed</span></div>' +
-    '<p class="muted" style="margin:0 0 10px">Staff can see approved time off and office holidays in their own Outlook calendar.</p>' +
-    '<div class="inline-form" style="margin-top:0;padding-top:0;border-top:0"><div class="field"><label for="ics-url">Calendar link</label><input type="text" id="ics-url" readonly value="' + esc(feedUrl() || (SYNC.loaded ? 'Not available: Google storage is not connected' : 'Loading…')) + '"></div><button type="button" class="primary" data-ics="copy">Copy calendar link</button><button type="button" class="ghost" data-ics="download">Download .ics</button></div>' +
-    '<ol class="steps"><li>In Outlook, choose <b>Add calendar</b> › <b>Subscribe from web</b>.</li><li>Paste the calendar link and click <b>Import</b>.</li><li>Name it “Callahan Office Time Off” and save. Outlook refreshes it on its own every few hours.</li></ol>' +
-    '<p class="muted small-note" style="margin:8px 0 0">Includes approved time off (custom hours show as timed events) and office holidays (closed days, PTOA days, workday holidays, and multi-day holidays as one all-day event). Pending, rejected, and cancelled requests are not included. Anyone with this link can see the office calendar, so share it only with staff.</p>' +
+  var wc = feedWebcal();
+  return '<div class="card" id="ics-card"><div class="card-head"><h2>Subscribe in your calendar (.ics)</h2><span class="badge">Read-only feed</span></div>' +
+    '<p class="muted" style="margin:0 0 10px">Staff can see approved time off, office holidays, office closed days and PTOA in their own Outlook or Apple Calendar. Optional, one person at a time.</p>' +
+    '<div class="inline-form" style="margin-top:0;padding-top:0;border-top:0"><div class="field"><label for="ics-url">Calendar link</label><input type="text" id="ics-url" readonly value="' + esc(feedUrl() || (SYNC.loaded ? 'Not available: Google storage is not connected' : 'Loading…')) + '"></div><button type="button" class="primary" data-ics="copy">Copy calendar link</button>' +
+    (wc ? '<a class="ghost ics-add" href="' + esc(wc) + '" target="_blank" rel="noopener">Add to my Calendar</a>' : '') +
+    '<button type="button" class="ghost" data-ics="download">Download .ics</button></div>' +
+    '<ol class="steps"><li><b>Apple Calendar (Mac or iPhone):</b> click <b>Add to my Calendar</b>, then <b>Subscribe</b>. For Location choose <b>iCloud</b> so it also shows on your iPhone, set Auto-refresh to <b>Every hour</b>, and click OK.</li><li><b>Outlook:</b> choose <b>Add calendar</b> › <b>Subscribe from web</b>, paste the calendar link, click <b>Import</b>, and name it “Callahan Office Time Off”. Outlook refreshes it on its own every few hours.</li></ol>' +
+    '<p class="muted small-note" style="margin:8px 0 0">Includes approved time off (custom hours show as timed events) and office holidays (closed days, PTOA days, workday holidays, and multi-day holidays as one all-day event). Pending and rejected requests are not included. Cancelled or deleted time off and deleted holidays come off calendars at their next refresh. Download .ics is a one-time copy that does not update. Anyone with this link can see the office calendar, so share it only with staff.</p>' +
 
     '</div>';
 }
-function icsEsc(s) { return String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n'); }
-function icsFold(line) { var out = [], b = line; while (b.length > 73) { out.push(b.slice(0, 73)); b = ' ' + b.slice(73); } out.push(b); return out.join('\r\n'); }
-function icsD(s) { return s.replace(/-/g, ''); }
+/* ---------- Calendar fix v1 (the same text is in Office Hub timeoff.js and Office Budget Email script v11) ----------
+   Same event UIDs as before. Each event now carries SEQUENCE and LAST-MODIFIED from the saved change time, so
+   calendars notice edits. Time off that was on the calendar and is then cancelled or deleted (and deleted holidays)
+   is sent as STATUS:CANCELLED for 14 days so calendars that keep old events remove it, then it drops out.
+   Lines are folded by bytes (75-octet rule), so names with dashes and dots never break a line. */
+var ICS_EPOCH = Date.UTC(2026, 0, 1), ICS_GONE_DAYS = 14, ICS_GONE_KEEP_DAYS = 30, ICS_GONE_MAX = 150;
+function icsEsc(s) { return String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n'); }
+function icsOctets(c) { return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0xD800 || c > 0xDFFF ? 3 : 4; }
+function icsFold(line) {
+  var out = [], cur = '', n = 0;
+  for (var i = 0; i < line.length; i++) {
+    var c = line.charCodeAt(i), ch = line.charAt(i);
+    if (c >= 0xD800 && c <= 0xDBFF && i + 1 < line.length) ch += line.charAt(++i);   // keep a surrogate pair together
+    var b = icsOctets(c);
+    if (n + b > 75) { out.push(cur); cur = ' '; n = 1; }
+    cur += ch; n += b;
+  }
+  out.push(cur);
+  return out.join('\r\n');
+}
+function icsD(s) { return String(s).replace(/-/g, ''); }
 function icsT(s, t) { var m = tmin(t); return icsD(s) + 'T' + p2(Math.floor(m / 60)) + p2(m % 60) + '00'; }
+function icsUtc(ms) { return new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z'); }
+function icsMs(iso) { var v = Date.parse(iso || ''); return isFinite(v) ? v : 0; }
+function icsSeq(iso) { var v = icsMs(iso); return v > ICS_EPOCH ? Math.floor((v - ICS_EPOCH) / 60000) : 0; }
+function icsReqEvents(r) {   // the calendar events one time off request makes (same UIDs as before)
+  var name = emp(r.emp).name, p = pol(r.pol).name, out = [];
+  if (r.mode === 'custom') {
+    workdaysFor(r.emp, r.start, r.end).forEach(function (s) {
+      out.push({ uid: r.id + '-' + icsD(s) + '@timeoff.callahan-office', s: 'DTSTART;TZID=America/Chicago:' + icsT(s, r.from), e: 'DTEND;TZID=America/Chicago:' + icsT(s, r.to),
+        sum: name + ' – ' + p + ' (' + tlabel(r) + ')', desc: p + ' · ' + tlabel(r) + ' · ' + num(r.hrs) + ' hrs', cat: 'Time Off' });
+    });
+  } else {
+    out.push({ uid: r.id + '@timeoff.callahan-office', s: 'DTSTART;VALUE=DATE:' + icsD(r.start), e: 'DTEND;VALUE=DATE:' + icsD(addDays(r.end, 1)),
+      sum: name + ' – ' + p, desc: p + ' · full day', cat: 'Time Off' });
+  }
+  return out;
+}
+function icsHolEvent(x) {
+  var a = holStart(x), b = holEnd(x);
+  return { uid: 'holiday-' + String(x.id).replace(/[^A-Za-z0-9-]/g, '') + '@timeoff.callahan-office', s: 'DTSTART;VALUE=DATE:' + icsD(a), e: 'DTEND;VALUE=DATE:' + icsD(addDays(b, 1)),
+    sum: (isPtoa(x) ? 'PTOA: ' : x.closed ? 'Office closed: ' : 'Holiday (workday): ') + x.name,
+    desc: (isPtoa(x) ? 'PTOA day: office closed, paid a full 8-hour day.' : x.closed ? 'Office closed (day off).' : 'Holiday: the office is open, this is a workday.') + (a !== b ? ' ' + holDateLabel(x) + '.' : ''),
+    cat: isPtoa(x) ? 'PTOA' : x.closed ? 'Office Closed' : 'Holiday, Workday' };
+}
+function icsWasOn(r) { return !!(r && r.status === 'cancelled' && (r.auto || r.by)); }   // it had been approved before it was cancelled
+function icsGoneAdd(evs) {   // remember removed events for a short time so subscribed calendars drop them
+  if (!evs || !evs.length) return;
+  if (!st.settings || typeof st.settings !== 'object') st.settings = {};
+  var now = Date.now(), at = new Date(now).toISOString(), keep = now - ICS_GONE_KEEP_DAYS * 864e5;
+  var list = (Array.isArray(st.settings.icsGone) ? st.settings.icsGone : []).filter(function (g) { return g && icsMs(g.at) >= keep; });
+  evs.forEach(function (ev) { list.push({ u: ev.uid, s: ev.s, e: ev.e, n: ev.sum, at: at }); });
+  if (list.length > ICS_GONE_MAX) list = list.slice(list.length - ICS_GONE_MAX);
+  st.settings.icsGone = list;
+}
 function buildICS() {
-  var L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Callahan Office//Office Time Off//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Callahan Office Time Off', 'X-WR-TIMEZONE:America/Chicago', 'REFRESH-INTERVAL;VALUE=DURATION:PT4H', 'X-PUBLISHED-TTL:PT4H',
+  var L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Callahan Office//Office Time Off//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:Callahan Office Time Off', 'NAME:Callahan Office Time Off', 'X-WR-TIMEZONE:America/Chicago', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H', 'X-PUBLISHED-TTL:PT1H',
     'BEGIN:VTIMEZONE', 'TZID:America/Chicago', 'BEGIN:STANDARD', 'DTSTART:19701101T020000', 'RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU', 'TZOFFSETFROM:-0500', 'TZOFFSETTO:-0600', 'TZNAME:CST', 'END:STANDARD', 'BEGIN:DAYLIGHT', 'DTSTART:19700308T020000', 'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU', 'TZOFFSETFROM:-0600', 'TZOFFSETTO:-0500', 'TZNAME:CDT', 'END:DAYLIGHT', 'END:VTIMEZONE'];
-  var stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
-  var n = 0;
-  st.requests.filter(function (r) { return r.status === 'approved'; }).sort(function (a, b) { return a.start < b.start ? -1 : 1; }).forEach(function (r) {
-    var name = emp(r.emp).name, p = pol(r.pol).name;
-    if (r.mode === 'custom') {
-      workdaysFor(r.emp, r.start, r.end).forEach(function (s) {
-        L.push('BEGIN:VEVENT', 'UID:' + r.id + '-' + icsD(s) + '@timeoff.callahan-office', 'DTSTAMP:' + stamp, 'DTSTART;TZID=America/Chicago:' + icsT(s, r.from), 'DTEND;TZID=America/Chicago:' + icsT(s, r.to), 'SUMMARY:' + icsEsc(name + ' – ' + p + ' (' + tlabel(r) + ')'), 'DESCRIPTION:' + icsEsc(p + ' · ' + tlabel(r) + ' · ' + num(r.hrs) + ' hrs'), 'CATEGORIES:Time Off', 'TRANSP:TRANSPARENT', 'END:VEVENT'); n++;
-      });
-    } else {
-      L.push('BEGIN:VEVENT', 'UID:' + r.id + '@timeoff.callahan-office', 'DTSTAMP:' + stamp, 'DTSTART;VALUE=DATE:' + icsD(r.start), 'DTEND;VALUE=DATE:' + icsD(addDays(r.end, 1)), 'SUMMARY:' + icsEsc(name + ' – ' + p), 'DESCRIPTION:' + icsEsc(p + ' · full day'), 'CATEGORIES:Time Off', 'TRANSP:TRANSPARENT', 'END:VEVENT'); n++;
-    }
+  var now = Date.now(), nowStamp = icsUtc(now), since = now - ICS_GONE_DAYS * 864e5, seen = {};
+  function add(x, status, at, prefix) {
+    if (!x || !x.uid || seen[x.uid]) return;
+    seen[x.uid] = 1;
+    var ms = icsMs(at), stamp = ms ? icsUtc(ms) : nowStamp;
+    L.push('BEGIN:VEVENT', 'UID:' + x.uid, 'DTSTAMP:' + stamp);
+    if (ms) L.push('LAST-MODIFIED:' + stamp);
+    L.push('SEQUENCE:' + icsSeq(at), x.s, x.e, 'SUMMARY:' + icsEsc((prefix || '') + x.sum));
+    if (x.desc) L.push('DESCRIPTION:' + icsEsc(x.desc));
+    L.push('CATEGORIES:' + x.cat, 'STATUS:' + status, 'TRANSP:TRANSPARENT', 'END:VEVENT');
+  }
+  (st.requests || []).filter(function (r) { return r && r.status === 'approved'; }).sort(function (a, b) { return a.start < b.start ? -1 : 1; }).forEach(function (r) {
+    icsReqEvents(r).forEach(function (x) { add(x, 'CONFIRMED', r.at || r.submitted); });
   });
-  (st.holidays || []).slice().sort(function (a, b) { return holStart(a) < holStart(b) ? -1 : 1; }).forEach(function (x) {
-    var a = holStart(x), b = holEnd(x);
-    L.push('BEGIN:VEVENT', 'UID:holiday-' + String(x.id).replace(/[^A-Za-z0-9-]/g, '') + '@timeoff.callahan-office', 'DTSTAMP:' + stamp, 'DTSTART;VALUE=DATE:' + icsD(a), 'DTEND;VALUE=DATE:' + icsD(addDays(b, 1)), 'SUMMARY:' + icsEsc((isPtoa(x) ? 'PTOA: ' : x.closed ? 'Office closed: ' : 'Holiday (workday): ') + x.name), 'DESCRIPTION:' + icsEsc((isPtoa(x) ? 'PTOA day: office closed, paid a full 8-hour day.' : x.closed ? 'Office closed (day off).' : 'Holiday: the office is open, this is a workday.') + (a !== b ? ' ' + holDateLabel(x) + '.' : '')), 'CATEGORIES:' + (isPtoa(x) ? 'PTOA' : x.closed ? 'Office Closed' : 'Holiday, Workday'), 'TRANSP:TRANSPARENT', 'END:VEVENT');
+  (st.holidays || []).slice().sort(function (a, b) { return holStart(a) < holStart(b) ? -1 : 1; }).forEach(function (x) { add(icsHolEvent(x), 'CONFIRMED', x.at); });
+  // cancelled after it was approved: tell calendars to remove it (14 days), then leave it out
+  (st.requests || []).filter(function (r) { return icsWasOn(r) && icsMs(r.at) >= since; }).forEach(function (r) {
+    icsReqEvents(r).forEach(function (x) { x.cat = 'Time Off'; add(x, 'CANCELLED', r.at, 'Cancelled: '); });
+  });
+  // deleted time off and deleted holidays (remembered by the Hub when they were deleted)
+  ((st.settings && Array.isArray(st.settings.icsGone)) ? st.settings.icsGone : []).forEach(function (g) {
+    if (!g || !g.u || !/^DTSTART[;:]/.test(String(g.s || '')) || !/^DTEND[;:]/.test(String(g.e || '')) || icsMs(g.at) < since) return;
+    add({ uid: String(g.u), s: String(g.s), e: String(g.e), sum: String(g.n || 'Time off'), cat: 'Removed' }, 'CANCELLED', g.at, 'Removed: ');
   });
   L.push('END:VCALENDAR');
   return L.map(icsFold).join('\r\n') + '\r\n';
 }
+/* ---------- end of Calendar fix v1 block ---------- */
+/* ---------- Coverage v1 (the same text is in Office Hub timeoff.js and Phone Addon v11) ----------
+   Read-only. Works out who is in the office on each workday of a request, who else asked for the same days, and a
+   quick history for each person. Nothing is stored. Office closed days and PTOA never need coverage. Vacation, sick,
+   comp time and work from home all count as out of the office; custom hours count as partial coverage.
+   X = { reqs, staff (ids that count toward coverage), worksOn(id, day), isClosed(day), startOf(id), min, addDays(day, n),
+         isWfh(polId), polName(polId), name(id), frac(request) } */
+function covDays(a, b, X) { var out = [], s = a, g = 0; while (s && b && s <= b && g++ < 400) { out.push(s); s = X.addDays(s, 1); } return out; }
+function covOn(q, s) { return !!q && q.start <= s && q.end >= s; }
+function covWorks(X, id, s) { var f = String(X.startOf(id) || ''); return (!f || s >= f) && !!X.worksOn(id, s); }
+function covMinOf(v) { var n = parseInt(v, 10); return n >= 1 && n <= 20 ? n : 1; }
+function covCheck(r, X) {   // workdays where approving r leaves fewer than the minimum fully in the office
+  var min = covMinOf(X.min), out = [];
+  if (!r || !r.start || !r.end) return out;
+  covDays(r.start, r.end, X).forEach(function (s) {
+    if (X.isClosed(s) || !covWorks(X, r.emp, s)) return;   // office closed, or the person asking isn't working that day
+    var sched = X.staff.filter(function (id) { return covWorks(X, id, s); });
+    if (!sched.length || sched.indexOf(r.emp) < 0) return;   // nobody scheduled, or the person asking doesn't count toward coverage (the office owner)
+    var inFull = 0, away = [], partial = [];
+    sched.forEach(function (id) {
+      var mine = X.reqs.filter(function (q) { return q && q.emp === id && covOn(q, s) && (q.status === 'approved' || q.id === r.id); });
+      if (!mine.length) { inFull++; return; }
+      var full = mine.filter(function (q) { return q.mode !== 'custom'; })[0];
+      if (full) away.push({ id: id, name: X.name(id), pol: X.polName(full.pol) });
+      else partial.push({ id: id, name: X.name(id), pol: X.polName(mine[0].pol), from: mine[0].from || '', to: mine[0].to || '' });
+    });
+    if (inFull < min) out.push({ date: s, inOffice: inFull, min: min, level: inFull + partial.length >= min ? 'partial' : 'none', away: away, partial: partial });
+  });
+  return out;
+}
+function covHist(id, year, X) {   // days off approved in that calendar year, and the last contested day this person got
+  var days = 0, last = '';
+  X.reqs.forEach(function (q) {
+    if (!q || q.emp !== id || q.status !== 'approved') return;
+    covDays(q.start, q.end, X).forEach(function (s) {
+      if (X.isClosed(s) || !X.worksOn(id, s)) return;
+      if (s.slice(0, 4) === String(year) && !X.isWfh(q.pol)) days += q.mode === 'custom' ? X.frac(q) : 1;
+      if (s > last && X.reqs.some(function (o) { return o && o.emp !== id && o.status !== 'cancelled' && covOn(o, s) && X.worksOn(o.emp, s); })) last = s;
+    });
+  });
+  return { year: String(year), days: Math.round(days * 100) / 100, lastContested: last };
+}
+function covOverlaps(r, X) {   // other people's pending or approved requests that share a workday with r, oldest request first
+  if (!r || !r.start || !r.end) return [];
+  var days = covDays(r.start, r.end, X).filter(function (s) { return !X.isClosed(s) && X.worksOn(r.emp, s); });
+  var others = X.reqs.filter(function (q) {
+    return q && q.id !== r.id && q.emp !== r.emp && (q.status === 'pending' || q.status === 'approved') && q.start <= r.end && q.end >= r.start &&
+      days.some(function (s) { return covOn(q, s) && X.worksOn(q.emp, s); });
+  });
+  if (!others.length) return [];
+  var year = String(r.start).slice(0, 4);
+  var list = [r].concat(others).sort(function (a, b) { var x = String(a.submitted || ''), y = String(b.submitted || ''); return x === y ? 0 : (!x ? 1 : !y ? -1 : x < y ? -1 : 1); });
+  return list.map(function (q, i) {
+    return { id: q.id, emp: q.emp, name: X.name(q.emp), polName: X.polName(q.pol), start: q.start, end: q.end, mode: q.mode === 'custom' ? 'custom' : 'full', from: q.from || '', to: q.to || '',
+      status: q.status, submitted: q.submitted || '', self: q.id === r.id, first: i === 0 && !!q.submitted, hist: covHist(q.emp, year, X) };
+  });
+}
+/* ---------- end of Coverage v1 block ---------- */
+/* ---------- v26: coverage view for administrators (uses the Coverage v1 block above) ---------- */
+function covX() {
+  return { reqs: st.requests || [], staff: (st.staff || []).filter(function (e) { return !isOwner(e); }).map(function (e) { return e.id; }),
+    worksOn: worksOn, isClosed: isClosedHol, startOf: function (id) { return String(((st.schedules || {})[id] || {}).start || ''); },
+    min: covMinOf((st.settings || {}).minStaff), addDays: addDays, isWfh: function (id) { return polKey(pol(id)) === 'wfh'; },
+    polName: function (id) { return pol(id).name; }, name: function (id) { return emp(id).name; },
+    frac: function (q) { var hh = schedOf(q.emp).hours; return hh > 0 ? Math.max(0, (tmin(q.to) - tmin(q.from)) / 60) / hh : 1; } };
+}
+function covDay(s) { var d = pd(s); return DOW[d.getDay()] + ' ' + MS[d.getMonth()] + ' ' + d.getDate(); }
+function covDayList(arr) { var a = arr.slice(0, 4).map(covDay).join(', '); return arr.length > 4 ? a + ' and ' + (arr.length - 4) + ' more' : a; }
+function covWarnHtml(r) {
+  if (!isAdmin()) return '';
+  var X = covX(), days = covCheck(r, X); if (!days.length) return '';
+  var none = days.filter(function (d) { return d.level === 'none'; }), part = days.filter(function (d) { return d.level === 'partial'; }), h = '';
+  if (none.length) {
+    var who = {}; none.forEach(function (d) { d.away.forEach(function (a) { who[a.name] = a.pol; }); });
+    h += '<div class="red-note cov-note"><b>Coverage:</b> approving leaves ' + (X.min > 1 ? 'fewer than ' + X.min + ' staff' : 'nobody') + ' in the office on ' + esc(covDayList(none.map(function (d) { return d.date; }))) + '. Out: ' + esc(Object.keys(who).map(function (n) { return n + ' (' + who[n] + ')'; }).join(', ')) + '. You can still approve.</div>';
+  }
+  if (part.length) {
+    var pp = {}; part.forEach(function (d) { d.partial.forEach(function (p) { pp[p.name] = p.name + ' out ' + tlabel(p) + ' (' + p.pol + ')'; }); });
+    var pa = {}; part.forEach(function (d) { d.away.forEach(function (a) { pa[a.name] = a.name + ' (' + a.pol + ')'; }); });
+    h += '<div class="cov-part cov-note"><b>Partial coverage</b> on ' + esc(covDayList(part.map(function (d) { return d.date; }))) + ': ' + esc(Object.keys(pp).map(function (k) { return pp[k]; }).join(', ')) + (Object.keys(pa).length ? '; out all day: ' + esc(Object.keys(pa).map(function (k) { return pa[k]; }).join(', ')) : '') + '.</div>';
+  }
+  return h;
+}
+function covOverlapHtml(r) {
+  if (!isAdmin()) return '';
+  var list = covOverlaps(r, covX()); if (!list.length) return '';
+  var y = list[0].hist.year;
+  var h = '<div class="cov-ov"><div class="cov-ov-h">Others asked for the same days · oldest request first</div><div class="tbl-wrap"><table class="tbl cov-tbl"><thead><tr><th>Who</th><th>Leave</th><th>Dates</th><th>Status</th><th>Submitted</th><th>Days off ' + esc(y) + '</th><th>Last contested day</th></tr></thead><tbody>';
+  list.forEach(function (q) {
+    h += '<tr' + (q.self ? ' class="cov-self"' : '') + '><td><b>' + esc(q.name) + '</b>' + (q.first ? ' <span class="badge">Asked first</span>' : '') + (q.self ? ' <span class="badge off">This request</span>' : '') + '</td><td>' + esc(q.polName) + '</td><td>' + fRange(q.start, q.end) + (q.mode === 'custom' ? ' · ' + tlabel(q) : '') + '</td><td>' + statusBadge(q.status) + '</td><td class="sub">' + (q.submitted ? fStamp(q.submitted) + ', ' + new Date(q.submitted).getFullYear() : '—') + '</td><td>' + dy(q.hist.days) + '</td><td class="sub">' + (q.hist.lastContested ? fShort(q.hist.lastContested) + ', ' + q.hist.lastContested.slice(0, 4) : 'None') + '</td></tr>';
+  });
+  return h + '</tbody></table></div></div>';
+}
+/* ---------- end of v26 coverage view ---------- */
 function downloadICS() {
   var txt = buildICS(), blob = new Blob([txt], { type: 'text/calendar;charset=utf-8' });
   var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'callahan-office-timeoff.ics';
@@ -1046,7 +1204,7 @@ function rApprovals() {
     var p0 = pol(r.pol), limited = hasLimit(p0), b = limited ? balance(r.emp, r.pol, r.start) : null, over = limited ? (b.remaining - daysOf(r)) : 0;
     h += '<div class="pend-card"><div class="pend-main"><h3>' + whoHtml(emp(r.emp)) + ' <span class="badge">' + esc(p0.name) + '</span></h3><div><b>' + fRange(r.start, r.end) + '</b>' + (r.mode === 'custom' ? ' · ' + tlabel(r) + (r.start !== r.end ? ' each day' : '') : '') + ' · ' + durText(r) + '</div>' +
       (r.reason ? '<div>“' + esc(r.reason) + '”</div>' : '') + '<div class="ann-meta">Submitted ' + fStamp(r.submitted) + (limited ? ' · remaining now ' + dy(b.remaining) + ', after approval ' + dy(over) : '') + '</div>' +
-      (limited && over < 0 ? '<div class="need">Over the yearly limit by ' + dy(-over) + ' if approved.</div>' : '') + '</div>' +
+      (limited && over < 0 ? '<div class="need">Over the yearly limit by ' + dy(-over) + ' if approved.</div>' : '') + covWarnHtml(r) + covOverlapHtml(r) + '</div>' +
       (canDecide(r) ? '<div class="e-btns"><button type="button" class="primary" data-decide="approve" data-id="' + r.id + '">Approve</button><button type="button" class="danger" data-decide="reject" data-id="' + r.id + '">Reject</button></div>' : '<div class="e-btns"><span class="sub">Another admin needs to approve your own request.</span></div>') + '</div>';
   });
   h += '</div>';
@@ -1135,6 +1293,7 @@ function hcRun() {
         ids[r.id] = 1;
         if (r.status === 'approved' && r.start >= keepFrom) st.usedArchive.push({ emp: r.emp, pol: r.pol, date: r.start, days: daysOf(r) });
       });
+      var icsOut = []; m.reqs.forEach(function (r) { if (r.status === 'approved' || icsWasOn(r)) icsOut = icsOut.concat(icsReqEvents(r)); }); icsGoneAdd(icsOut);   // v25: calendars drop them too
       st.requests = st.requests.filter(function (r) { return !ids[r.id]; });
       var drop = m.logs; st.nlog = st.nlog.filter(function (l) { return drop.indexOf(l) < 0; });
       st.settings.lastClean = { at: new Date().toISOString(), by: st.me, byName: emp(st.me).name, count: m.reqs.length, logs: m.logs.length, range: txt };
@@ -1186,15 +1345,15 @@ function overrideDialog() {
 }
 function decide(id, kind) {
   var r = st.requests.filter(function (x) { return x.id === id; })[0]; if (!r) return;
-  var approve = kind === 'approve';
+  var approve = kind === 'approve', covH = approve ? covWarnHtml(r) + covOverlapHtml(r) : '';   // v26
   modal(approve ? 'Approve request' : 'Reject request',
-    '<p class="muted"><b>' + esc(emp(r.emp).name) + '</b> · ' + esc(pol(r.pol).name) + ' · ' + fRange(r.start, r.end) + ' · ' + durPlain(r) + '</p>' +
+    '<p class="muted"><b>' + esc(emp(r.emp).name) + '</b> · ' + esc(pol(r.pol).name) + ' · ' + fRange(r.start, r.end) + ' · ' + durPlain(r) + '</p>' + covH +
     '<div class="field"><label for="d-note">Note to ' + esc(emp(r.emp).name) + ' <span class="opt">(optional)</span></label><textarea class="sm" id="d-note" maxlength="2000" style="overflow-wrap:anywhere" placeholder="' + (approve ? 'e.g. Enjoy!' : 'e.g. Need coverage that day') + '"></textarea></div>',
     approve ? 'Approve' : 'Reject', function () {
       r.status = approve ? 'approved' : 'rejected'; r.by = st.me; r.at = new Date().toISOString(); r.note = $('d-note').value.trim();
       var n = notify(approve ? 'approved' : 'rejected', r); save(); render(); refreshNav();
       toast((approve ? 'Approved.' : 'Rejected.') + (n ? ' ' + emp(r.emp).name + ' will get an email.' : ''));
-    }, { danger: !approve, small: true });
+    }, { danger: !approve, small: covH.indexOf('cov-ov') < 0 });
 }
 
 /* ---------- Settings ---------- */
@@ -1214,7 +1373,7 @@ function setGeneral() {
   st.staff.forEach(function (e) {
     var adm = isAdminMember(e), own = isOwner(e), sc = schedOf(e.id);
     h += '<div class="set-row team-row"><div class="team-who">' + whoHtml(e) + '<p>' + esc(e.title || 'Staff') + (own ? ' · office owner, always an administrator' : '') + '</p></div>' +
-      '<div class="team-sched"><span class="team-k">Schedule</span><span class="team-v">' + esc(schedLabel(e.id)) + (sc.custom ? ' <span class="badge">Custom</span>' : '') + '</span><button type="button" class="text-act" data-sched="' + e.id + '">' + ICO_EDIT + '<span>Edit schedule</span></button></div>' +
+      '<div class="team-sched"><span class="team-k">Schedule</span><span class="team-v">' + esc(schedLabel(e.id)) + (((st.schedules || {})[e.id] || {}).start > todayStr() ? ' · starts ' + esc(fShort(st.schedules[e.id].start)) : '') + (sc.custom ? ' <span class="badge">Custom</span>' : '') + '</span><button type="button" class="text-act" data-sched="' + e.id + '">' + ICO_EDIT + '<span>Edit schedule</span></button></div>' +
       '<div class="team-role"><span class="team-k">' + (adm ? 'Administrator' : 'Employee') + '</span><input type="checkbox" class="switch" data-admin="' + e.id + '"' + (adm ? ' checked' : '') + (own ? ' disabled' : '') + ' aria-label="Administrator: ' + esc(e.name) + '"></div></div>';
   });
   h += '</div>';
@@ -1228,6 +1387,7 @@ function schedDialog(id) {
       return '<label class="day-pick"><input type="checkbox" data-wd="' + d + '"' + (sc.days.indexOf(d) >= 0 ? ' checked' : '') + '><span>' + WD[d] + '</span></label>';
     }).join('') + '</div></div>' +
     '<div class="field"><label for="sc-hrs">Hours per day <span class="opt">(optional — blank uses the office default of ' + num(H()) + ')</span></label><input type="number" id="sc-hrs" min="1" max="24" step="0.5" value="' + (+raw.hours > 0 ? raw.hours : '') + '" placeholder="' + num(H()) + '"></div>' +
+    '<div class="field"><label for="sc-start">First day <span class="opt">(optional — for new staff; they count toward office coverage from this day)</span></label><input type="date" id="sc-start" value="' + esc(raw.start || '') + '"></div>' +
     '<button type="button" class="text-act" id="sc-default">Reset to Monday – Friday, office hours</button>',
     'Save schedule', function (dlg) {
       var days = [].slice.call(dlg.querySelectorAll('[data-wd]')).filter(function (x) { return x.checked; }).map(function (x) { return +x.getAttribute('data-wd'); }).sort();
@@ -1235,7 +1395,8 @@ function schedDialog(id) {
       var hv = $('sc-hrs').value.trim(), hrs = hv === '' ? null : parseFloat(hv);
       if (hrs != null && (isNaN(hrs) || hrs <= 0 || hrs > 24)) return 'Enter hours between 1 and 24, or leave it blank.';
       st.schedules = st.schedules || {};
-      if (days.join(',') === '1,2,3,4,5' && hrs == null) delete st.schedules[id]; else st.schedules[id] = { days: days, hours: hrs };
+      var first = ($('sc-start') && $('sc-start').value) || '';   // v26
+      if (days.join(',') === '1,2,3,4,5' && hrs == null && !first) delete st.schedules[id]; else { st.schedules[id] = { days: days, hours: hrs }; if (first) st.schedules[id].start = first; }
       save(); render(); toast('Schedule saved for ' + e.name + '.');
     }, { init: function (dlg) {
       $('sc-default').addEventListener('click', function () { dlg.querySelectorAll('[data-wd]').forEach(function (x) { var d = +x.getAttribute('data-wd'); x.checked = d >= 1 && d <= 5; }); $('sc-hrs').value = ''; });
@@ -1247,7 +1408,9 @@ function setTimeOff() {
     '<div class="field"><label for="t-hrs">Working hours per day</label><input type="number" id="t-hrs" min="1" max="24" step="0.5" value="' + s.hours + '"></div></div><p class="muted small-note">Yearly limits, when a policy has one, reset on the year start date (unused days carry over only if the policy allows it). A full day counts as the working hours per day. Custom hours count only that window (8 hours = 1 day).</p></div>';
   h += '<div class="card"><h2>Approval flow</h2><p class="muted" style="margin:0 0 8px">Requests on a policy that needs approval go to every admin (set admins on the Team tab). Any one admin can approve or reject. The requester is emailed the decision.</p>' +
     '<label class="check"><input type="checkbox" id="t-self"' + (s.selfApprove !== false ? ' checked' : '') + '> <span>Admins can approve their own requests</span></label>' +
-    '<p class="muted small-note">Turn this off once there is more than one admin, so another admin approves an admin’s time off. When you are the only admin, your own requests stay approvable by you.</p></div>';
+    '<p class="muted small-note">Turn this off once there is more than one admin, so another admin approves an admin’s time off. When you are the only admin, your own requests stay approvable by you.</p>' +
+    '<div class="field" style="max-width:240px;margin-top:12px"><label for="t-minstaff">Minimum staff in office</label><input type="number" id="t-minstaff" min="1" max="20" step="1" value="' + covMinOf(s.minStaff) + '"></div>' +
+    '<p class="muted small-note">Approvals warn when approving would leave fewer staff than this in the office on a workday. You can still approve. Office closed days and PTOA don’t need coverage. Vacation, sick, comp time and work from home count as out; custom hours show as partial coverage. New staff count from the First day on their schedule.</p></div>';
   h += '<div class="card"><div class="card-head"><h2>Policies</h2><button type="button" class="primary" id="pol-add">+ Add policy</button></div><p class="muted" style="margin:0 0 8px">A yearly limit is optional. Policies without one are request and approve only, with no balance.</p><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Policy</th><th>Yearly limit</th><th>Approval</th><th>Custom hours</th><th>Rules</th><th></th></tr></thead><tbody>';
   st.policies.forEach(function (p) {
     h += '<tr><td><span class="pol-swatch ' + polKey(p) + '"></span><b>' + esc(p.name) + '</b></td><td>' + (hasLimit(p) ? dy(+p.limit) : 'None') + '</td><td>' + (p.approvals ? 'Required' : 'Not required') + '</td><td>' + (p.custom ? 'Yes' : 'No') + '</td><td class="sub wrap">' + esc(polRuleText(p)) + '</td><td class="acts">' + iconBtn('pol-edit', p.id, 'Edit policy', ICO_EDIT) + iconBtn('pol-del', p.id, 'Delete policy', ICO_DEL, true) + '</td></tr>';
@@ -1430,9 +1593,10 @@ function holDialog(id) {
       if (en === dt) en = '';
       var closed = $('h-closed').checked, ptoa = closed && $('h-ptoa') && $('h-ptoa').checked;
       var also = (id && twins.length && $('h-allyears') && $('h-allyears').checked) ? twins : [];
-      if (id) { x.name = nm; x.date = dt; x.end = en; x.closed = closed; x.ptoa = ptoa; }
-      else st.holidays.push({ id: uid(), date: dt, end: en, name: nm, closed: closed, ptoa: ptoa });
-      also.forEach(function (h) { h.closed = closed; h.ptoa = ptoa; });
+      var hAt = new Date().toISOString();   // v25: change time for calendars
+      if (id) { x.name = nm; x.date = dt; x.end = en; x.closed = closed; x.ptoa = ptoa; x.at = hAt; }
+      else st.holidays.push({ id: uid(), date: dt, end: en, name: nm, closed: closed, ptoa: ptoa, at: hAt });
+      also.forEach(function (h) { h.closed = closed; h.ptoa = ptoa; h.at = hAt; });
       save(); render();
       toast('Holiday saved: ' + nm + ', ' + (en ? fRange(dt, en) : fLong(dt)) + (also.length ? ', and the same type for ' + twinYears.join(', ') : '') + '.');
     }, { init: function () { if ($('h-closed')) $('h-closed').addEventListener('change', bindPtoaField); } });
@@ -1533,7 +1697,7 @@ document.addEventListener('click', function (e) {
   if (d.act === 'hol-edit') return holDialog(d.id);
   if (d.act === 'dd-edit') return ddDialog(d.id);
   if (d.act === 'dd-del') { st.districtDays = ddList().filter(function (x) { return x.id !== d.id; }); save(); render(); return toast('District Day deleted.'); }
-  if (d.act === 'hol-del') { st.holidays = st.holidays.filter(function (h) { return h.id !== d.id; }); save(); render(); return toast('Holiday deleted.'); }
+  if (d.act === 'hol-del') { icsGoneAdd(st.holidays.filter(function (h) { return h.id === d.id; }).map(icsHolEvent)); st.holidays = st.holidays.filter(function (h) { return h.id !== d.id; }); save(); render(); return toast('Holiday deleted.'); }
   if (d.act === 'adj-del') { st.adjustments = st.adjustments.filter(function (a) { return a.id !== d.id; }); save(); render(); return toast('Adjustment deleted.'); }
   if (t.id === 'pol-add') return polDialog(null);
   if (t.id === 'hol-add') return holDialog(null);
@@ -1568,6 +1732,7 @@ document.addEventListener('change', function (e) {
   if (t.id === 'em-evt') { emEvt = t.value; return rTOSettings(); }
   if (t.id === 'hol-year') { holYear = +t.value; return rTOSettings(); }
   if (t.id === 't-ysm' || t.id === 't-ysd') { st.settings.ysM = +$('t-ysm').value; st.settings.ysD = +$('t-ysd').value; save(); return toast('Saved.'); }
+  if (t.id === 't-minstaff') { if (!isAdmin()) return; st.settings.minStaff = covMinOf(t.value); t.value = st.settings.minStaff; save(); return toast('Saved.'); }   // v26
   if (t.id === 't-hrs') { var v = parseFloat(t.value); if (v > 0) { st.settings.hours = v; save(); toast('Saved.'); } return; }
   if (t.id === 'g-name') { st.settings.name = t.value; save(); return toast('Saved.'); }
   if (t.id === 'cal-month') { calMonth = t.value; return rCalendar(); }
