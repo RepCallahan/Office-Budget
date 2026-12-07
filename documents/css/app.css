@@ -513,3 +513,7 @@ table.v5-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .sig5-actions { display: flex; justify-content: flex-end; margin-top: 8px; }
 #push-office-card label[for="pd5-days"] { font-size: 14px; }
 #pd5-days { width: 90px; }
+
+/* v27: Announcement Details, Acknowledged column */
+.v5-tbl .v27-adm { margin-left: 4px; font-weight: 600; }
+.v5-tbl tr.v27-extra td { background: var(--bg); }

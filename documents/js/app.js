@@ -2030,17 +2030,37 @@ function v5OpenDetail(id) {
     text($('ann5-title'), d.title);
     text($('ann5-sub'), (d.ack ? 'Confirmed ' + done + ' of ' + d.rows.length + ' · ' : '') + 'Opened by ' + opened + ' of ' + d.rows.length + (d.v > 1 ? ' · version ' + d.v : '') + ' · times are US Central');
     var tbl = el('table', 'v5-tbl'), thead = el('thead'), hr = el('tr');
-    ['Name', 'Opened', d.ack ? 'Confirmed (I’ve read this)' : ''].forEach(function (h) { if (h) hr.appendChild(el('th', null, h)); });
+    // v27: Acknowledged = the card's "Acknowledged by" data (Docs.acksOf), shown even when "Ask staff to confirm" is off.
+    var kAck = {}, kList = [];
+    try { Docs.acksOf(state.records || [], id).forEach(function (k) { var m = String(k.memberId || ''); if (m && !kAck[m]) { kAck[m] = k; kList.push(k); } }); } catch (eK) { kAck = {}; kList = []; }
+    var listed = {}; d.rows.forEach(function (x) { listed[String(x.emp)] = 1; });
+    var extraK = kList.filter(function (k) { return !listed[String(k.memberId || '')]; });   // e.g. the admin who posted it: added below the list, not counted
+    ['Name', 'Opened', 'Acknowledged', d.ack ? 'Confirmed (I’ve read this)' : ''].forEach(function (h) { if (h) hr.appendChild(el('th', null, h)); });
     thead.appendChild(hr); tbl.appendChild(thead);
     var tb = el('tbody');
     d.rows.forEach(function (x) {
       var tr = el('tr');
       tr.appendChild(el('td', 'who', x.name));
       tr.appendChild(el('td', x.read ? '' : 'v5-none', x.read ? fmtStampTime(x.read) : 'Not yet'));
+      var isAdm27 = false; try { isAdm27 = !!(OfficeTimeOff && OfficeTimeOff.isAdminMember && OfficeTimeOff.isAdminMember({ id: x.emp })); } catch (eA) {}
+      if (isAdm27) { var ab = el('span', 'badge v27-adm', 'Admin'); tr.firstChild.appendChild(document.createTextNode(' ')); tr.firstChild.appendChild(ab); }
+      var ka = kAck[String(x.emp)];
+      tr.appendChild(el('td', ka ? 'v5-yes' : 'v5-none', ka ? (ka.at ? fmtStampTime(ka.at) : 'Acknowledged') : 'Not yet'));
       if (d.ack) {
         var c = x.acked ? fmtStampTime(x.acked) + (x.ackName && x.ackName !== x.name ? ' (' + x.ackName + ')' : '') : (x.older ? 'Confirmed version ' + x.older.v + ' only' : 'Not yet');
         tr.appendChild(el('td', x.acked ? 'v5-yes' : 'v5-none', c));
       }
+      tb.appendChild(tr);
+    });
+    extraK.forEach(function (k) {
+      var tr = el('tr', 'v27-extra');
+      var td = el('td', 'who', k.memberName || 'Someone'); td.appendChild(document.createTextNode(' '));
+      var exAdm = false; try { exAdm = !!(OfficeTimeOff && OfficeTimeOff.isAdminMember && OfficeTimeOff.isAdminMember({ id: k.memberId })); } catch (eB) {}
+      var bg = el('span', 'badge', exAdm ? 'Admin · not in the count' : 'Not in the count'); bg.title = 'Posted this announcement or isn’t on the staff list, so not part of the opened and confirmed counts'; td.appendChild(bg);
+      tr.appendChild(td);
+      tr.appendChild(el('td', 'v5-none', '—'));
+      tr.appendChild(el('td', 'v5-yes', k.at ? fmtStampTime(k.at) : 'Acknowledged'));
+      if (d.ack) tr.appendChild(el('td', 'v5-none', '—'));
       tb.appendChild(tr);
     });
     tbl.appendChild(tb); $('ann5-body').appendChild(tbl);

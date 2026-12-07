@@ -448,3 +448,16 @@
 .to-scope .cov-tbl .badge { white-space: nowrap; }
 .to-scope .cov-tbl tr.cov-self td { background: var(--navy-soft); }
 .dialog .cov-tbl th, .dialog .cov-tbl td { font-size: 12px; }
+
+/* v28: schedule editor, hours per weekday */
+.to-scope .sc-grid { display: flex; flex-direction: column; gap: 6px; }
+.to-scope .sc-grow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.to-scope .sc-gday { width: 40px; font-weight: 600; }
+.to-scope .sc-mode { width: auto; flex: 0 0 120px; min-width: 110px; }
+.to-scope .sc-gtimes input[type=time] { width: auto; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 7px 8px; }
+.to-scope .sc-gtimes { display: inline-flex; align-items: center; gap: 6px; }
+.to-scope .sc-gtimes[hidden] { display: none; }
+.to-scope .sc-next { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+
+/* v28: partial-hours day on the calendar */
+.to-scope .mcal-day.part-hrs { background-image: linear-gradient(135deg, transparent 0 50%, rgba(27,54,93,.10) 50% 100%); }

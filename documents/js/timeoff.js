@@ -477,17 +477,70 @@ function schedOf(id) {
   var days = s && s.days && s.days.length ? s.days.slice().sort() : [1, 2, 3, 4, 5];
   return { days: days, hours: s && +s.hours > 0 ? +s.hours : H(), custom: !!(s && ((s.days && s.days.join(',') !== '1,2,3,4,5') || +s.hours > 0)) };
 }
-function worksOn(id, s) { return schedOf(id).days.indexOf(pd(s).getDay()) >= 0; }
+/* ---------- v28: hours per weekday and dated schedule changes (additive; old schedules {days, hours, start} work unchanged) ----------
+   schedules[id].times  = { "<weekday 0-6>": { from: "HH:MM", to: "HH:MM" } }  hours this person is in Calvin's office that weekday (missing = full day)
+   schedules[id].next   = { from: "YYYY-MM-DD", days: [...], hours: n|null, times: {...} }  a schedule change that starts on that date
+   Before next.from the schedule in days/hours/times is used, so earlier time off still counts the old way. ---------- */
+function schedPlanNorm(p) {
+  p = p && typeof p === 'object' ? p : {};
+  var days = Array.isArray(p.days) && p.days.length ? p.days.map(Number).filter(function (d) { return d >= 0 && d <= 6; }).sort() : [1, 2, 3, 4, 5];
+  var times = {};
+  if (p.times && typeof p.times === 'object') Object.keys(p.times).forEach(function (k) {
+    var t = p.times[k]; if (t && /^\d\d:\d\d$/.test(t.from || '') && /^\d\d:\d\d$/.test(t.to || '') && tmin(t.to) > tmin(t.from) && days.indexOf(+k) >= 0) times[k] = { from: t.from, to: t.to };
+  });
+  return { days: days, hours: +p.hours > 0 ? +p.hours : null, times: times };
+}
+function schedRaw(id) { var s = (st.schedules || {})[id]; return s && typeof s === 'object' ? s : {}; }
+function schedPlanAt(id, s) {   // the schedule in effect on date s
+  var raw = schedRaw(id), nx = raw.next && typeof raw.next === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(raw.next.from || '') ? raw.next : null;
+  if (nx && s && s >= nx.from) return schedPlanNorm(nx);
+  return schedPlanNorm(raw);
+}
+function schedDayWin(id, s) {   // {from,to} if this person is in the office only part of that weekday, else null
+  var p = schedPlanAt(id, s), w = p.times[String(pd(s).getDay())];
+  return w ? { from: w.from, to: w.to } : null;
+}
+function schedDayHours(id, s) { var w = schedDayWin(id, s); return w ? (tmin(w.to) - tmin(w.from)) / 60 : schedPlanAt(id, s).hours || H(); }
+function schedBaseHours(id) { var raw = schedRaw(id); return (+raw.hours > 0 ? +raw.hours : 0) || H(); }   // one "day" = this many hours
+function reqHoursSum(emp, a, b, custom, from, to) {   // hours of time off: full days count that day's scheduled hours; custom hours count only the part inside them
+  var sum = 0;
+  workdaysFor(emp, a, b).forEach(function (s) {
+    var w = schedDayWin(emp, s);
+    if (!custom) { sum += schedDayHours(emp, s); return; }
+    var f = tmin(from), t = tmin(to);
+    if (w) { f = Math.max(f, tmin(w.from)); t = Math.min(t, tmin(w.to)); }
+    sum += Math.max(0, t - f) / 60;
+  });
+  return sum;
+}
+function customOutsideSched(emp, s, from, to) {   // custom hours that fall outside the scheduled office hours on that day
+  var w = schedDayWin(emp, s);
+  return !!w && (tmin(from) < tmin(w.from) || tmin(to) > tmin(w.to));
+}
+function schedWinLabel(w) { return w ? fT(w.from) + ' – ' + fT(w.to) : ''; }
+function schedPlanLabel(p) {   // "Mon – Fri · 8 hrs/day" or "Mon – Fri · Fri 8:00 AM – 12:00 PM"
+  var days = p.days, dl = days.join(',') === '1,2,3,4,5' ? 'Mon – Fri' : days.map(function (x) { return WD[x]; }).join(', ');
+  var parts = [], anyT = false;
+  days.forEach(function (d) { var w = p.times[String(d)]; if (w) { anyT = true; parts.push(WD[d] + ' ' + fT(w.from) + ' – ' + fT(w.to)); } });
+  return dl + ' · ' + num(p.hours || H()) + ' hrs/day' + (anyT ? ' · ' + parts.join(', ') + ' in office' : '');
+}
+function worksOn(id, s) { return schedPlanAt(id, s).days.indexOf(pd(s).getDay()) >= 0; }   // v28: dated schedule changes
 function schedDaysLabel(id) {
   var d = schedOf(id).days;
   if (d.join(',') === '1,2,3,4,5') return 'Mon – Fri';
   return d.map(function (x) { return WD[x]; }).join(', ');
 }
-function schedLabel(id) { var s = schedOf(id); return schedDaysLabel(id) + ' · ' + num(s.hours) + ' hrs/day'; }
+function schedHasHours(id) { var raw = schedRaw(id); return Object.keys(schedPlanNorm(raw).times).length > 0 || !!(raw.next && Object.keys(schedPlanNorm(raw.next).times).length); }
+function schedLabel(id) {   // v28: adds partial-hours days and a dated schedule change
+  var s = schedOf(id), raw = schedRaw(id), base = schedPlanLabel(schedPlanNorm(raw));
+  if (!schedHasHours(id) && !(raw.next && raw.next.from)) return schedDaysLabel(id) + ' · ' + num(s.hours) + ' hrs/day';
+  if (raw.next && raw.next.from) base += ' · from ' + fShort(raw.next.from) + ': ' + schedPlanLabel(schedPlanNorm(raw.next));
+  return base;
+}
 function workdaysFor(id, a, b) { var out = [], s = a, g = 0; while (s <= b && g++ < 400) { if (worksOn(id, s) && !isClosedHol(s)) out.push(s); s = addDays(s, 1); } return out; }
 function workdays(a, b) { var out = [], s = a, g = 0; while (s <= b && g++ < 400) { if (!isWE(s) && !isClosedHol(s)) out.push(s); s = addDays(s, 1); } return out; }
-function hoursOf(r) { var n = workdaysFor(r.emp, r.start, r.end).length; return n * (r.mode === 'custom' ? (tmin(r.to) - tmin(r.from)) / 60 : schedOf(r.emp).hours); }
-function daysOf(r) { return hoursOf(r) / schedOf(r.emp).hours; }
+function hoursOf(r) { return reqHoursSum(r.emp, r.start, r.end, r.mode === 'custom', r.from, r.to); }   // v28: partial-hours days count only the scheduled hours
+function daysOf(r) { return hoursOf(r) / schedBaseHours(r.emp); }
 function period(t) {
   var y = pd(t).getFullYear(); var s = y + '-' + p2(st.settings.ysM) + '-' + p2(st.settings.ysD);
   if (s > t) { y--; s = y + '-' + p2(st.settings.ysM) + '-' + p2(st.settings.ysD); }
@@ -495,6 +548,8 @@ function period(t) {
   return { start: s, end: e };
 }
 function hasLimit(p) { return !!(p && p.limit != null && p.limit !== ''); }
+function polAdminOnly(id) { var p = (st.policies || []).filter(function (x) { return x && x.id === id; })[0]; return !!(p && p.adminOnly === true); }   // v27: missing = off
+function reqPolicies() { return st.policies.filter(function (p) { return !p.adminOnly || isAdmin(); }); }   // v27: request forms hide admin-only policies from staff
 function polKey(p) {
   var n = ((p && p.name) || '').toLowerCase();
   if (n.indexOf('sick') >= 0) return 'sick';
@@ -725,7 +780,7 @@ function rMine() {
   var h = '<div class="page-head"><div><h1>My Time Off</h1><p class="page-sub">' + esc(me_.name) + ' · year ' + fShort(per.start) + ', ' + pd(per.start).getFullYear() + ' – ' + fShort(per.end) + ', ' + pd(per.end).getFullYear() + '</p></div><div class="head-actions"><button type="button" class="primary" data-go-tab="new">+ New request</button></div></div>';
   h += '<div class="tabs" role="tablist">' + [['balances', 'Balances'], ['requests', 'My Requests'], ['new', 'New Request']].map(function (t) { return '<button type="button" class="chip' + (mineTab === t[0] ? ' is-active' : '') + '" data-go-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>';
   if (mineTab === 'balances') {
-    var limited = st.policies.filter(hasLimit), others = st.policies.filter(function (p) { return !hasLimit(p); });
+    var reqP = reqPolicies(), limited = reqP.filter(hasLimit), others = reqP.filter(function (p) { return !hasLimit(p); });
     h += '<div class="bal-grid">';
     limited.forEach(function (p) {
       var b = balance(st.me, p.id), neg = b.remaining <= 0, pct = b.allow ? Math.min(100, Math.max(0, (b.used / (b.allow + b.adj || 1)) * 100)) : 100;
@@ -774,7 +829,7 @@ var draftPol = null;
 function newReqForm() {
   var B = nextBizDay(addDays(todayStr(), 1));
   var h = '<form class="card" id="reqform" autocomplete="off"><h2>New request</h2><div class="form-grid">' +
-    '<div class="field full"><label for="r-pol">Policy</label><select id="r-pol">' + st.policies.map(function (p) { return '<option value="' + p.id + '"' + (p.id === draftPol ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
+    '<div class="field full"><label for="r-pol">Policy</label><select id="r-pol">' + reqPolicies().map(function (p) { return '<option value="' + p.id + '"' + (p.id === draftPol ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
     '<div class="field"><label for="r-start">First day</label><input type="date" id="r-start" value="' + B + '"></div>' +
     '<div class="field"><label for="r-end">Last day</label><input type="date" id="r-end" value="' + B + '"></div>' +
     '<div class="field full"><label>Time</label><div class="radio-row"><label><input type="radio" name="r-mode" value="full" checked> Full day</label><label id="r-custom-wrap"><input type="radio" name="r-mode" value="custom"> Custom hours <span class="opt">(a start and end time)</span></label></div></div>' +
@@ -819,8 +874,9 @@ function bindNewReq() {
     if (!n) { sum.textContent = 'None of those days are on your schedule (' + schedDaysLabel(st.me) + '). Days off and closed holidays are skipped.'; sum.classList.add('warn'); return; }
     if (d.mode === 'custom' && (!d.from || !d.to || d.hrs <= 0)) { sum.textContent = 'The end time must be after the start time.'; sum.classList.add('warn'); return; }
     if (d.mode === 'custom' && d.hrs > MH) { sum.textContent = 'A custom time can’t be longer than your full working day (' + num(MH) + ' hours).'; sum.classList.add('warn'); return; }
-    var days = n * (d.mode === 'custom' ? d.hrs : MH) / MH;
-    var line = n + ' scheduled day' + (n > 1 ? 's' : '') + (schedOf(st.me).custom ? ' (your schedule: ' + schedLabel(st.me) + ')' : '') + (d.mode === 'custom' ? ' · ' + tlabel(d) : '') + ' · ' + num(days * MH) + ' hours (' + dy(days) + ') · ' + (p.approvals ? 'needs ' + p.approvals + ' approval' : 'no approval needed');
+    if (d.mode === 'custom' && customOutsideSched(st.me, d.start, d.from, d.to)) { sum.textContent = 'Those hours are outside your office hours that day (' + schedWinLabel(schedDayWin(st.me, d.start)) + ').'; sum.classList.add('warn'); return; }   // v28
+    var days = reqHoursSum(st.me, d.start, d.end, d.mode === 'custom', d.from, d.to) / schedBaseHours(st.me);   // v28
+    var line = n + ' scheduled day' + (n > 1 ? 's' : '') + (schedOf(st.me).custom ? ' (your schedule: ' + schedLabel(st.me) + ')' : '') + (d.mode === 'custom' ? ' · ' + tlabel(d) : '') + ' · ' + num(days * MH) + ' hours (' + dy(days) + ') · ' + ((p.approvals && !(p.adminOnly && isAdmin())) ? 'needs ' + p.approvals + ' approval' : 'no approval needed');
     if (hasLimit(p)) {
       var b = balance(st.me, p.id), after = b.remaining - days;
       line += ' · remaining after: ' + dy(after);
@@ -839,20 +895,23 @@ function bindNewReq() {
     if (!workdaysFor(st.me, d.start, d.end).length) { err.textContent = 'None of those days are on your schedule (' + schedDaysLabel(st.me) + ').'; return; }
     if (d.mode === 'custom' && (!d.from || !d.to || d.hrs <= 0)) { err.textContent = 'The end time must be after the start time.'; return; }
     if (d.mode === 'custom' && d.hrs > schedOf(st.me).hours) { err.textContent = 'A custom time can’t be longer than your full working day (' + num(schedOf(st.me).hours) + ' hours).'; return; }
+    if (d.mode === 'custom' && customOutsideSched(st.me, d.start, d.from, d.to)) { err.textContent = 'Those hours are outside your office hours that day (' + schedWinLabel(schedDayWin(st.me, d.start)) + ').'; return; }   // v28
+    if (p.adminOnly && !isAdmin()) { err.textContent = 'This policy is only for admins.'; return; }   // v27
     var clash = st.requests.filter(function (r) {
       if (r.emp !== st.me || !(r.status === 'pending' || r.status === 'approved') || r.start > d.end || r.end < d.start) return false;
       if (r.mode === 'custom' && d.mode === 'custom') return tmin(d.from) < tmin(r.to) && tmin(d.to) > tmin(r.from);
       return true;
     })[0];
-    var nDays = workdaysFor(st.me, d.start, d.end).length * (d.mode === 'custom' ? d.hrs : schedOf(st.me).hours) / schedOf(st.me).hours;
+    var nDays = reqHoursSum(st.me, d.start, d.end, d.mode === 'custom', d.from, d.to) / schedBaseHours(st.me);   // v28
     var rv2 = ruleViolation(p, d, nDays);
     if (rv2 && !isAdmin()) { err.textContent = rv2.charAt(0).toUpperCase() + rv2.slice(1) + ' Ask an admin if you need an exception.'; return; }
     if (hasLimit(p) && !p.neg && balance(st.me, p.id, d.start).remaining - nDays < 0 && !isAdmin()) { err.textContent = 'Not enough ' + p.name + ' left for this request. An admin can add a balance adjustment if needed.'; return; }
     if (clash) { err.textContent = 'This overlaps your ' + pol(clash.pol).name + ' request for ' + fRange(clash.start, clash.end) + (clash.mode === 'custom' ? ' (' + tlabel(clash) + ')' : '') + '.'; return; }
-    var r = { id: uid(), emp: d.emp, pol: d.pol, start: d.start, end: d.end, mode: d.mode, from: d.from, to: d.to, hrs: d.hrs, reason: d.reason, status: p.approvals ? 'pending' : 'approved', submitted: new Date().toISOString(), by: null, at: p.approvals ? null : new Date().toISOString(), note: '', auto: !p.approvals };
-    st.requests.push(r); var n1 = notify('submitted', r); if (!p.approvals) notify('approved', r);
+    var auto27 = !p.approvals || (!!p.adminOnly && isAdmin());   // v27: an admin's own request on an admin-only policy is approved right away
+    var r = { id: uid(), emp: d.emp, pol: d.pol, start: d.start, end: d.end, mode: d.mode, from: d.from, to: d.to, hrs: d.hrs, reason: d.reason, status: auto27 ? 'approved' : 'pending', submitted: new Date().toISOString(), by: null, at: auto27 ? new Date().toISOString() : null, note: '', auto: auto27 };   // v27
+    st.requests.push(r); var n1 = notify('submitted', r); if (auto27) notify('approved', r);
     save(); mineTab = 'requests'; draftPol = null; render(); refreshNav();
-    toast((p.approvals ? 'Request sent for approval.' : 'Approved automatically.') + (n1 ? ' Email notification on its way.' : ''));
+    toast((auto27 ? 'Approved automatically.' : 'Request sent for approval.') + (n1 ? ' Email notification on its way.' : ''));
   });
 }
 
@@ -908,7 +967,8 @@ function rCalendar() {
       var cls = (isWE(s0) ? (off ? 'we ' : 'we-work ') : (off ? 'off ' : '')) + (s0 === T ? 'today ' : '') + (hol && hol.closed ? 'hol-closed' : hol ? 'hol-open' : '');
       if (!hol && empId && off && !isWE(s0)) { c += '<div class="mcal-day ' + cls + '" data-tip="Not scheduled\n' + esc(emp(empId).name) + ' works ' + esc(schedDaysLabel(empId)) + '"></div>'; return; }
       var icoDay = hol && !isWE(s0); // v14: icon on every weekday of a holiday/closure/PTOA range, none on weekends
-      c += '<div class="mcal-day ' + cls + '"' + (hol ? ' data-tip="' + esc(holTipText(hol)) + '"' : '') + '>' + (withIcons && icoDay ? '<span class="hol-ico">' + CAL_ICO + '</span>' : '') + '</div>';
+      var pw = !hol && empId && !off ? schedDayWin(empId, s0) : null;   // v28: partial-hours day
+      c += '<div class="mcal-day ' + cls + (pw ? ' part-hrs' : '') + '"' + (hol ? ' data-tip="' + esc(holTipText(hol)) + '"' : (pw ? ' data-tip="' + esc('In office ' + schedWinLabel(pw) + '\n' + emp(empId).name) + '"' : '')) + '>' + (withIcons && icoDay ? '<span class="hol-ico">' + CAL_ICO + '</span>' : '') + '</div>';
     });
     return c + '</div>';
   }
@@ -997,9 +1057,9 @@ function icsCard() {
 /* ---------- Calendar fix v1 (the same text is in Office Hub timeoff.js and Office Budget Email script v11) ----------
    Same event UIDs as before. Each event now carries SEQUENCE and LAST-MODIFIED from the saved change time, so
    calendars notice edits. Time off that was on the calendar and is then cancelled or deleted (and deleted holidays)
-   is sent as STATUS:CANCELLED for 14 days so calendars that keep old events remove it, then it drops out.
+   is sent as STATUS:CANCELLED for 1 day (v12, was 14) so calendars that keep old events remove it, then it drops out.
    Lines are folded by bytes (75-octet rule), so names with dashes and dots never break a line. */
-var ICS_EPOCH = Date.UTC(2026, 0, 1), ICS_GONE_DAYS = 14, ICS_GONE_KEEP_DAYS = 30, ICS_GONE_MAX = 150;
+var ICS_EPOCH = Date.UTC(2026, 0, 1), ICS_GONE_DAYS = 1, ICS_GONE_KEEP_DAYS = 30, ICS_GONE_MAX = 150;   // v12: cancelled/deleted events stay STATUS:CANCELLED ICS_GONE_DAYS days (was 14), then are left out; 0 = leave them out right away;
 function icsEsc(s) { return String(s).replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n'); }
 function icsOctets(c) { return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0xD800 || c > 0xDFFF ? 3 : 4; }
 function icsFold(line) {
@@ -1089,23 +1149,65 @@ function buildICS() {
 function covDays(a, b, X) { var out = [], s = a, g = 0; while (s && b && s <= b && g++ < 400) { out.push(s); s = X.addDays(s, 1); } return out; }
 function covOn(q, s) { return !!q && q.start <= s && q.end >= s; }
 function covWorks(X, id, s) { var f = String(X.startOf(id) || ''); return (!f || s >= f) && !!X.worksOn(id, s); }
+function covAdminPol(X, polId) { return !!(X.isAdminPol && X.isAdminPol(polId)); }   // v27: admin-only policies (e.g. Not Available) don't count as out of the office
+function tminS(t) { var a = String(t || '0:0').split(':'); return (+a[0]) * 60 + (+a[1] || 0); }
+function covSchedWin(X, id, s) { var w = X.schedWindow ? X.schedWindow(id, s) : null; return w && w.from && w.to && tminS(w.to) > tminS(w.from) ? w : null; }   // v28
+function covMinus(segs, cuts) {   // v28: time segments minus cut segments
+  cuts.forEach(function (c) {
+    var next = [];
+    segs.forEach(function (g) {
+      if (c[1] <= g[0] || c[0] >= g[1]) { next.push(g); return; }
+      if (c[0] > g[0]) next.push([g[0], c[0]]);
+      if (c[1] < g[1]) next.push([c[1], g[1]]);
+    });
+    segs = next;
+  });
+  return segs.filter(function (g) { return g[1] > g[0]; });
+}
+function covHM(m) { var h = Math.floor(m / 60), mi = m % 60; return (h % 12 || 12) + ':' + (mi < 10 ? '0' : '') + mi + ' ' + (h < 12 ? 'AM' : 'PM'); }
+function covGaps(present, office) {   // v28: office hours not covered by the present segments, as "12:00 PM – 5:00 PM"
+  if (!office || !office.from || !office.to) return [];
+  return covMinus([[tminS(office.from), tminS(office.to)]], present).map(function (g) { return covHM(g[0]) + ' – ' + covHM(g[1]); });
+}
+function officeWinOf(s) {   // v28: optional office hours {from,to}, else null
+  s = s || {};
+  return /^\d\d:\d\d$/.test(s.officeFrom || '') && /^\d\d:\d\d$/.test(s.officeTo || '') && tminS(s.officeTo) > tminS(s.officeFrom) ? { from: s.officeFrom, to: s.officeTo } : null;
+}
 function covMinOf(v) { var n = parseInt(v, 10); return n >= 1 && n <= 20 ? n : 1; }
 function covCheck(r, X) {   // workdays where approving r leaves fewer than the minimum fully in the office
   var min = covMinOf(X.min), out = [];
   if (!r || !r.start || !r.end) return out;
+  if (covAdminPol(X, r.pol)) return out;   // v27
   covDays(r.start, r.end, X).forEach(function (s) {
     if (X.isClosed(s) || !covWorks(X, r.emp, s)) return;   // office closed, or the person asking isn't working that day
     var sched = X.staff.filter(function (id) { return covWorks(X, id, s); });
     if (!sched.length || sched.indexOf(r.emp) < 0) return;   // nobody scheduled, or the person asking doesn't count toward coverage (the office owner)
     var inFull = 0, away = [], partial = [];
     sched.forEach(function (id) {
-      var mine = X.reqs.filter(function (q) { return q && q.emp === id && covOn(q, s) && (q.status === 'approved' || q.id === r.id); });
-      if (!mine.length) { inFull++; return; }
+      var mine = X.reqs.filter(function (q) { return q && q.emp === id && covOn(q, s) && (q.status === 'approved' || q.id === r.id) && !covAdminPol(X, q.pol); });
+      var sw = covSchedWin(X, id, s);   // v28: hours this person is scheduled in the office that day (null = full day)
+      if (!mine.length) {
+        if (sw) partial.push({ id: id, name: X.name(id), pol: '', from: sw.from, to: sw.to, sched: true, gaps: covGaps([[tminS(sw.from), tminS(sw.to)]], X.officeWin) });
+        else inFull++;
+        return;
+      }
       var full = mine.filter(function (q) { return q.mode !== 'custom'; })[0];
       if (full) away.push({ id: id, name: X.name(id), pol: X.polName(full.pol) });
+      else if (sw) {   // v28: custom hours out on a partial-hours day: in office = scheduled hours minus the time out
+        var seg = covMinus([[tminS(sw.from), tminS(sw.to)]], mine.map(function (q) { return [tminS(q.from), tminS(q.to)]; }));
+        if (!seg.length) away.push({ id: id, name: X.name(id), pol: X.polName(mine[0].pol) });
+        else partial.push({ id: id, name: X.name(id), pol: X.polName(mine[0].pol), from: sw.from, to: sw.to, sched: true, outFrom: mine[0].from || '', outTo: mine[0].to || '', gaps: covGaps(seg, X.officeWin) });
+      }
       else partial.push({ id: id, name: X.name(id), pol: X.polName(mine[0].pol), from: mine[0].from || '', to: mine[0].to || '' });
     });
-    if (inFull < min) out.push({ date: s, inOffice: inFull, min: min, level: inFull + partial.length >= min ? 'partial' : 'none', away: away, partial: partial });
+    if (inFull < min) {
+      var lvl = inFull + partial.length >= min ? 'partial' : 'none', rec = { date: s, inOffice: inFull, min: min, level: lvl, away: away, partial: partial };
+      if (lvl === 'partial' && partial.some(function (p) { return p.sched; })) {   // v28: gaps in the office hours when only partial-hours staff are in
+        var pres = []; partial.forEach(function (p) { if (p.sched) pres = pres.concat(covMinus([[tminS(p.from), tminS(p.to)]], p.outFrom ? [[tminS(p.outFrom), tminS(p.outTo)]] : [])); });
+        rec.gaps = covGaps(pres, X.officeWin); rec.office = X.officeWin ? { from: X.officeWin.from, to: X.officeWin.to } : null;
+      }
+      out.push(rec);
+    }
   });
   return out;
 }
@@ -1142,7 +1244,7 @@ function covX() {
   return { reqs: st.requests || [], staff: (st.staff || []).filter(function (e) { return !isOwner(e); }).map(function (e) { return e.id; }),
     worksOn: worksOn, isClosed: isClosedHol, startOf: function (id) { return String(((st.schedules || {})[id] || {}).start || ''); },
     min: covMinOf((st.settings || {}).minStaff), addDays: addDays, isWfh: function (id) { return polKey(pol(id)) === 'wfh'; },
-    polName: function (id) { return pol(id).name; }, name: function (id) { return emp(id).name; },
+    polName: function (id) { return pol(id).name; }, name: function (id) { return emp(id).name; }, isAdminPol: function (id) { return polAdminOnly(id); }, schedWindow: function (id, s) { return schedDayWin(id, s); }, officeWin: officeWinOf(st.settings || {}),
     frac: function (q) { var hh = schedOf(q.emp).hours; return hh > 0 ? Math.max(0, (tmin(q.to) - tmin(q.from)) / 60) / hh : 1; } };
 }
 function covDay(s) { var d = pd(s); return DOW[d.getDay()] + ' ' + MS[d.getMonth()] + ' ' + d.getDate(); }
@@ -1156,7 +1258,7 @@ function covWarnHtml(r) {
     h += '<div class="red-note cov-note"><b>Coverage:</b> approving leaves ' + (X.min > 1 ? 'fewer than ' + X.min + ' staff' : 'nobody') + ' in the office on ' + esc(covDayList(none.map(function (d) { return d.date; }))) + '. Out: ' + esc(Object.keys(who).map(function (n) { return n + ' (' + who[n] + ')'; }).join(', ')) + '. You can still approve.</div>';
   }
   if (part.length) {
-    var pp = {}; part.forEach(function (d) { d.partial.forEach(function (p) { pp[p.name] = p.name + ' out ' + tlabel(p) + ' (' + p.pol + ')'; }); });
+    var pp = {}; part.forEach(function (d) { d.partial.forEach(function (p) { pp[p.name] = p.sched ? p.name + ' in office ' + tlabel(p) + ' only' + (p.outFrom ? ' (out ' + tlabel({ from: p.outFrom, to: p.outTo }) + ', ' + p.pol + ')' : '') + (p.gaps && p.gaps.length ? '; not covered: ' + p.gaps.join(', ') : '') : p.name + ' out ' + tlabel(p) + ' (' + p.pol + ')'; }); });   // v28
     var pa = {}; part.forEach(function (d) { d.away.forEach(function (a) { pa[a.name] = a.name + ' (' + a.pol + ')'; }); });
     h += '<div class="cov-part cov-note"><b>Partial coverage</b> on ' + esc(covDayList(part.map(function (d) { return d.date; }))) + ': ' + esc(Object.keys(pp).map(function (k) { return pp[k]; }).join(', ')) + (Object.keys(pa).length ? '; out all day: ' + esc(Object.keys(pa).map(function (k) { return pa[k]; }).join(', ')) : '') + '.</div>';
   }
@@ -1319,6 +1421,7 @@ function overrideDialog() {
       if (!a || !b || b < a) return 'The last day must be on or after the first day.';
       if (!workdaysFor(emp_, a, b).length) return 'None of those days are on ' + emp(emp_).name + '’s schedule (' + schedDaysLabel(emp_) + ').';
       if (mode === 'custom' && !(tmin(to) > tmin(from))) return 'The end time must be after the start time.';
+      if (mode === 'custom' && customOutsideSched(emp_, a, from, to)) return 'Those hours are outside ' + emp(emp_).name + '’s office hours that day (' + schedWinLabel(schedDayWin(emp_, a)) + ').';   // v28
       var clash = st.requests.filter(function (r) { return r.emp === emp_ && (r.status === 'approved' || r.status === 'pending') && r.start <= b && r.end >= a && !(r.mode === 'custom' && mode === 'custom' && !(tmin(from) < tmin(r.to) && tmin(to) > tmin(r.from))); })[0];
       if (clash) return 'This overlaps ' + emp(emp_).name + '’s ' + pol(clash.pol).name + ' (' + fRange(clash.start, clash.end) + ', ' + clash.status + ').';
       var now = new Date().toISOString();
@@ -1334,7 +1437,7 @@ function overrideDialog() {
         var a = $('o-start').value, b = mode === 'custom' ? a : $('o-end').value, sum = $('o-sum');
         if (!a || !b || b < a) { sum.textContent = 'Pick a first and last day.'; return; }
         var n = workdaysFor(emp_, a, b).length, H_ = schedOf(emp_).hours, hrs = mode === 'custom' ? Math.max(0, (tmin($('o-to').value) - tmin($('o-from').value)) / 60) : H_;
-        var days = n * hrs / H_, line = n + ' scheduled day' + (n === 1 ? '' : 's') + ' for ' + emp(emp_).name + ' · ' + dy(days);
+        var days = reqHoursSum(emp_, a, b, mode === 'custom', $('o-from').value, $('o-to').value) / schedBaseHours(emp_), line = n + ' scheduled day' + (n === 1 ? '' : 's') + ' for ' + emp(emp_).name + ' · ' + dy(days);
         if (hasLimit(p)) { var bl = balance(emp_, p.id, a); line += ' · ' + p.name + ' left after: ' + dy(bl.remaining - days) + (bl.remaining - days < 0 ? ' (over the limit, allowed by override)' : ''); }
         sum.textContent = line;
       };
@@ -1379,27 +1482,86 @@ function setGeneral() {
   h += '</div>';
   return h;
 }
+function schedGridHtml(pfx, plan) {
+  return '<div class="sc-grid">' + [1, 2, 3, 4, 5, 6, 0].map(function (d) {
+    var on = plan.days.indexOf(d) >= 0, w = plan.times[String(d)], mode = !on ? 'off' : (w ? 'hours' : 'full');
+    return '<div class="sc-grow"><span class="sc-gday">' + WD[d] + '</span>' +
+      '<select class="sc-mode" data-scm="' + pfx + '" data-d="' + d + '" aria-label="' + WD[d] + '"><option value="off"' + (mode === 'off' ? ' selected' : '') + '>Off</option><option value="full"' + (mode === 'full' ? ' selected' : '') + '>Full day</option><option value="hours"' + (mode === 'hours' ? ' selected' : '') + '>Hours</option></select>' +
+      '<span class="sc-gtimes"' + (mode === 'hours' ? '' : ' hidden') + '><input type="time" step="900" data-scf="' + pfx + '" data-d="' + d + '" value="' + (w ? w.from : '08:00') + '" aria-label="' + WD[d] + ' from"> <span class="muted">–</span> <input type="time" step="900" data-sct="' + pfx + '" data-d="' + d + '" value="' + (w ? w.to : '12:00') + '" aria-label="' + WD[d] + ' to"></span></div>';
+  }).join('') + '</div>';
+}
+function schedGridRead(dlg, pfx) {
+  var days = [], times = {};
+  [].slice.call(dlg.querySelectorAll('[data-scm="' + pfx + '"]')).forEach(function (sel) {
+    var d = +sel.getAttribute('data-d'), m = sel.value;
+    if (m === 'off') return;
+    days.push(d);
+    if (m === 'hours') {
+      var f = (dlg.querySelector('[data-scf="' + pfx + '"][data-d="' + d + '"]') || {}).value || '', t = (dlg.querySelector('[data-sct="' + pfx + '"][data-d="' + d + '"]') || {}).value || '';
+      times[String(d)] = { from: f.slice(0, 5), to: t.slice(0, 5) };
+    }
+  });
+  return { days: days.sort(function (a, b) { return a - b; }), times: times };
+}
+function schedGridCheck(g) {
+  if (!g.days.length) return 'Pick at least one work day.';
+  for (var k in g.times) {
+    var w = g.times[k];
+    if (!/^\d\d:\d\d$/.test(w.from) || !/^\d\d:\d\d$/.test(w.to)) return 'Enter a start and end time for ' + WD[+k] + '.';
+    if (tmin(w.to) <= tmin(w.from)) return 'On ' + WD[+k] + ', the end time must be after the start time.';
+  }
+  return '';
+}
 function schedDialog(id) {
-  var e = emp(id), raw = (st.schedules || {})[id] || {}, sc = schedOf(id);
+  var e = emp(id), raw = schedRaw(id);
+  var base = schedPlanNorm(raw);
+  var nx = raw.next && typeof raw.next === 'object' && /^\d{4}-\d{2}-\d{2}$/.test(raw.next.from || '') ? raw.next : null;
+  var nxPlan = nx ? schedPlanNorm(nx) : base;
   modal('Work schedule · ' + e.name,
-    '<p class="muted">Pick the days ' + esc(e.name) + ' normally works. Days off are shaded on the calendar, are skipped when counting time off, and show as “Not scheduled” in availability.</p>' +
-    '<div class="field"><label>Work days</label><div class="day-picks">' + [1, 2, 3, 4, 5, 6, 0].map(function (d) {
-      return '<label class="day-pick"><input type="checkbox" data-wd="' + d + '"' + (sc.days.indexOf(d) >= 0 ? ' checked' : '') + '><span>' + WD[d] + '</span></label>';
-    }).join('') + '</div></div>' +
+    '<p class="muted">Pick the days ' + esc(e.name) + ' normally works. For each day choose Off, Full day, or Hours if ' + esc(e.name) + ' is in this office only part of the day. Days off are shaded on the calendar, are skipped when counting time off, and show as “Not scheduled” in availability.</p>' +
+    '<div class="field"><label>Work days</label>' + schedGridHtml('cur', base) + '</div>' +
     '<div class="field"><label for="sc-hrs">Hours per day <span class="opt">(optional — blank uses the office default of ' + num(H()) + ')</span></label><input type="number" id="sc-hrs" min="1" max="24" step="0.5" value="' + (+raw.hours > 0 ? raw.hours : '') + '" placeholder="' + num(H()) + '"></div>' +
     '<div class="field"><label for="sc-start">First day <span class="opt">(optional — for new staff; they count toward office coverage from this day)</span></label><input type="date" id="sc-start" value="' + esc(raw.start || '') + '"></div>' +
+    '<div class="sc-next"><label class="check"><input type="checkbox" id="sc-next-on"' + (nx ? ' checked' : '') + '> <span>Add a schedule change starting on a date</span></label>' +
+    '<div id="sc-next-box"' + (nx ? '' : ' hidden') + '><div class="field" style="max-width:240px"><label for="sc-next-from">Schedule starting</label><input type="date" id="sc-next-from" value="' + esc(nx ? nx.from : '') + '"></div>' +
+    '<p class="muted small-note" style="margin:0 0 6px">The schedule above stays until this date. From this date, this schedule is used.</p>' + schedGridHtml('nxt', nxPlan) +
+    (nx ? '<label class="check" style="margin-top:8px"><input type="checkbox" id="sc-next-del"> <span>Remove this schedule change</span></label>' : '') + '</div></div>' +
     '<button type="button" class="text-act" id="sc-default">Reset to Monday – Friday, office hours</button>',
     'Save schedule', function (dlg) {
-      var days = [].slice.call(dlg.querySelectorAll('[data-wd]')).filter(function (x) { return x.checked; }).map(function (x) { return +x.getAttribute('data-wd'); }).sort();
-      if (!days.length) return 'Pick at least one work day.';
+      var g = schedGridRead(dlg, 'cur'), bad = schedGridCheck(g); if (bad) return bad;
       var hv = $('sc-hrs').value.trim(), hrs = hv === '' ? null : parseFloat(hv);
       if (hrs != null && (isNaN(hrs) || hrs <= 0 || hrs > 24)) return 'Enter hours between 1 and 24, or leave it blank.';
+      var nextOn = $('sc-next-on') && $('sc-next-on').checked && !($('sc-next-del') && $('sc-next-del').checked);
+      var nextFrom = nextOn ? (($('sc-next-from') && $('sc-next-from').value) || '') : '';
+      var ng = null;
+      if (nextOn) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(nextFrom)) return 'Pick the date the schedule change starts.';
+        ng = schedGridRead(dlg, 'nxt'); bad = schedGridCheck(ng); if (bad) return 'Schedule change: ' + bad.charAt(0).toLowerCase() + bad.slice(1);
+      }
       st.schedules = st.schedules || {};
       var first = ($('sc-start') && $('sc-start').value) || '';   // v26
-      if (days.join(',') === '1,2,3,4,5' && hrs == null && !first) delete st.schedules[id]; else { st.schedules[id] = { days: days, hours: hrs }; if (first) st.schedules[id].start = first; }
+      var hasT = Object.keys(g.times).length > 0;
+      if (g.days.join(',') === '1,2,3,4,5' && hrs == null && !first && !hasT && !nextOn) { delete st.schedules[id]; }
+      else {
+        var o = { days: g.days, hours: hrs };
+        if (first) o.start = first;
+        if (hasT) o.times = g.times;
+        if (nextOn) { o.next = { from: nextFrom, days: ng.days, hours: hrs, times: ng.times }; }
+        st.schedules[id] = o;
+      }
       save(); render(); toast('Schedule saved for ' + e.name + '.');
     }, { init: function (dlg) {
-      $('sc-default').addEventListener('click', function () { dlg.querySelectorAll('[data-wd]').forEach(function (x) { var d = +x.getAttribute('data-wd'); x.checked = d >= 1 && d <= 5; }); $('sc-hrs').value = ''; });
+      function syncTimes() {
+        dlg.querySelectorAll('[data-scm]').forEach(function (sel) {
+          var box = sel.parentNode.querySelector('.sc-gtimes'); if (box) box.hidden = sel.value !== 'hours';
+        });
+      }
+      dlg.querySelectorAll('[data-scm]').forEach(function (sel) { sel.addEventListener('change', syncTimes); });
+      $('sc-next-on').addEventListener('change', function () { $('sc-next-box').hidden = !this.checked; });
+      $('sc-default').addEventListener('click', function () {
+        dlg.querySelectorAll('[data-scm="cur"]').forEach(function (sel) { var d = +sel.getAttribute('data-d'); sel.value = d >= 1 && d <= 5 ? 'full' : 'off'; });
+        $('sc-hrs').value = ''; syncTimes();
+      });
     } });
 }
 function setTimeOff() {
@@ -1410,10 +1572,11 @@ function setTimeOff() {
     '<label class="check"><input type="checkbox" id="t-self"' + (s.selfApprove !== false ? ' checked' : '') + '> <span>Admins can approve their own requests</span></label>' +
     '<p class="muted small-note">Turn this off once there is more than one admin, so another admin approves an admin’s time off. When you are the only admin, your own requests stay approvable by you.</p>' +
     '<div class="field" style="max-width:240px;margin-top:12px"><label for="t-minstaff">Minimum staff in office</label><input type="number" id="t-minstaff" min="1" max="20" step="1" value="' + covMinOf(s.minStaff) + '"></div>' +
+    '<div class="field" style="margin-top:12px"><label>Office hours <span class="opt">(optional — used to show which hours are not covered when only partial-hours staff are in)</span></label><div style="display:flex;gap:8px;align-items:center;max-width:300px"><input type="time" id="t-offrom" step="900" value="' + esc(officeWinOf(s) ? officeWinOf(s).from : '') + '" aria-label="Office opens"> <span class="muted">–</span> <input type="time" id="t-ofto" step="900" value="' + esc(officeWinOf(s) ? officeWinOf(s).to : '') + '" aria-label="Office closes"></div></div>' +
     '<p class="muted small-note">Approvals warn when approving would leave fewer staff than this in the office on a workday. You can still approve. Office closed days and PTOA don’t need coverage. Vacation, sick, comp time and work from home count as out; custom hours show as partial coverage. New staff count from the First day on their schedule.</p></div>';
   h += '<div class="card"><div class="card-head"><h2>Policies</h2><button type="button" class="primary" id="pol-add">+ Add policy</button></div><p class="muted" style="margin:0 0 8px">A yearly limit is optional. Policies without one are request and approve only, with no balance.</p><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Policy</th><th>Yearly limit</th><th>Approval</th><th>Custom hours</th><th>Rules</th><th></th></tr></thead><tbody>';
   st.policies.forEach(function (p) {
-    h += '<tr><td><span class="pol-swatch ' + polKey(p) + '"></span><b>' + esc(p.name) + '</b></td><td>' + (hasLimit(p) ? dy(+p.limit) : 'None') + '</td><td>' + (p.approvals ? 'Required' : 'Not required') + '</td><td>' + (p.custom ? 'Yes' : 'No') + '</td><td class="sub wrap">' + esc(polRuleText(p)) + '</td><td class="acts">' + iconBtn('pol-edit', p.id, 'Edit policy', ICO_EDIT) + iconBtn('pol-del', p.id, 'Delete policy', ICO_DEL, true) + '</td></tr>';
+    h += '<tr><td><span class="pol-swatch ' + polKey(p) + '"></span><b>' + esc(p.name) + '</b>' + (p.adminOnly ? ' <span class="badge off">Admins only</span>' : '') + '</td><td>' + (hasLimit(p) ? dy(+p.limit) : 'None') + '</td><td>' + (p.approvals ? 'Required' : 'Not required') + '</td><td>' + (p.custom ? 'Yes' : 'No') + '</td><td class="sub wrap">' + esc(polRuleText(p)) + '</td><td class="acts">' + iconBtn('pol-edit', p.id, 'Edit policy', ICO_EDIT) + iconBtn('pol-del', p.id, 'Delete policy', ICO_DEL, true) + '</td></tr>';
   });
   h += '</tbody></table></div></div>';
   if (holYear == null) {
@@ -1541,6 +1704,8 @@ function polDialog(id) {
     '<div class="field"><label for="p-name">Policy name</label><input id="p-name" type="text" maxlength="40" value="' + esc(p.name) + '" placeholder="e.g. Personal Day"></div>' +
     '<label class="check"><input type="checkbox" id="p-app"' + (p.approvals ? ' checked' : '') + '> <span>Approval required (otherwise approved automatically)</span></label>' +
     '<label class="check"><input type="checkbox" id="p-cust"' + (p.custom ? ' checked' : '') + '> <span>Allow custom hours (a start and end time on one day)</span></label>' +
+    '<label class="check"><input type="checkbox" id="p-adminonly"' + (p.adminOnly ? ' checked' : '') + '> <span>Only for admins</span></label>' +
+    '<p class="muted small-note" style="margin:-4px 0 10px">Staff don’t see this policy when they request time off. When an admin uses it for themselves, it is approved right away. It shows on the office calendar and in subscribed calendars.</p>' +
     '<div class="form-grid"><div class="field"><label for="p-notice">Minimum notice (days)</label><input id="p-notice" type="number" min="0" step="1" value="' + (+p.notice || 0) + '"></div>' +
     '<div class="field"><label for="p-max">Max days per request</label><input id="p-max" type="number" min="0.5" step="0.5" value="' + (+p.maxRun || '') + '" placeholder="No max"></div></div>' +
     '<div class="field"><label for="p-limit">Yearly limit (days) <span class="opt">(optional — leave blank for no balance)</span></label><input id="p-limit" type="number" min="0" step="0.5" placeholder="e.g. 5" value="' + (hasLimit(p) ? p.limit : '') + '"></div>' +
@@ -1554,7 +1719,7 @@ function polDialog(id) {
       var limRaw = $('p-limit').value.trim(), cs = $('p-carry').value, cm = parseFloat($('p-carry-max').value);
       var o = { name: nm, approvals: $('p-app').checked ? 1 : 0, custom: $('p-cust').checked, limit: limRaw === '' ? null : parseFloat(limRaw),
         notice: Math.max(0, parseInt($('p-notice').value, 10) || 0), maxRun: parseFloat($('p-max').value) > 0 ? parseFloat($('p-max').value) : null,
-        accrual: $('p-accr').value, carry: cs === 'all' ? 'all' : (cs === 'some' ? cm : null), neg: $('p-neg').checked };
+        accrual: $('p-accr').value, carry: cs === 'all' ? 'all' : (cs === 'some' ? cm : null), neg: $('p-neg').checked, adminOnly: !!($('p-adminonly') && $('p-adminonly').checked) };   // v27
       if (o.limit != null && (isNaN(o.limit) || o.limit < 0)) return 'Enter a yearly limit of 0 or more, or leave it blank.';
       if (cs === 'some' && !(cm > 0)) return 'Enter how many days can carry over.';
       if (id) { for (var k in o) p[k] = o[k]; } else { o.id = uid(); st.policies.push(o); }
@@ -1732,6 +1897,14 @@ document.addEventListener('change', function (e) {
   if (t.id === 'em-evt') { emEvt = t.value; return rTOSettings(); }
   if (t.id === 'hol-year') { holYear = +t.value; return rTOSettings(); }
   if (t.id === 't-ysm' || t.id === 't-ysd') { st.settings.ysM = +$('t-ysm').value; st.settings.ysD = +$('t-ysd').value; save(); return toast('Saved.'); }
+  if (t.id === 't-offrom' || t.id === 't-ofto') {   // v28: optional office hours
+    if (!isAdmin()) return;
+    var of = (($('t-offrom') && $('t-offrom').value) || '').slice(0, 5), ot = (($('t-ofto') && $('t-ofto').value) || '').slice(0, 5);
+    if (!of && !ot) { delete st.settings.officeFrom; delete st.settings.officeTo; save(); return toast('Office hours cleared.'); }
+    if (!/^\d\d:\d\d$/.test(of) || !/^\d\d:\d\d$/.test(ot)) return toast('Enter both an opening and a closing time.');
+    if (tminS(ot) <= tminS(of)) return toast('The closing time must be after the opening time.');
+    st.settings.officeFrom = of; st.settings.officeTo = ot; save(); return toast('Saved.');
+  }
   if (t.id === 't-minstaff') { if (!isAdmin()) return; st.settings.minStaff = covMinOf(t.value); t.value = st.settings.minStaff; save(); return toast('Saved.'); }   // v26
   if (t.id === 't-hrs') { var v = parseFloat(t.value); if (v > 0) { st.settings.hours = v; save(); toast('Saved.'); } return; }
   if (t.id === 'g-name') { st.settings.name = t.value; save(); return toast('Saved.'); }
