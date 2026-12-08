@@ -2,7 +2,14 @@
 
 A free, private Trello Power-Up. It adds an **Office Hub** button to the board header. It opens a full-screen window where staff find office announcements first, then documents and memos (kept on Google Drive). Click **Open** to read a Google Drive file inside the app (with a Back button, a small Open in new tab link, and the Sign button if a signature is needed). Links that are not Google Drive files still open in a new tab.
 
-Version: `20261207e`
+Version: `20261207f`
+
+## New in v30: District Day planner days on the calendar
+
+Works with the **Phone Addon v16** and the **District Day script v4**. Without them the calendar shows only the Hub's own District Days, exactly as in v29.
+
+- A day created in the Trello District Day planner shows on the Time Off calendar right away (drafts and empty days too; Sample days are left out), with the same navy District Days bar. If the date changes or the day is deleted in the planner, the calendar follows within about 15 seconds.
+- These days are read-only here. They are never saved with Time Off data and are not added to the editable District Days list in Time Off Settings. If a Hub District Day already covers the date, only the Hub one shows.
 
 ## New in v24: opens much faster
 

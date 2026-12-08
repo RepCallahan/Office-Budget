@@ -1941,6 +1941,11 @@ window.OfficeTimeOff = {
     var main = $('main'); if (main) main.scrollTop = 0;
   },
   isAdminMember: function (m) { return isAdminMember(m); },
+  /** v30: District Days from the District Day planner (read-only, never saved). Redraws the calendar when the list changes. */
+  setPlannerDays: function (list) {
+    if (!plannerDdSet(list)) return;
+    if (cur && SYNC.loaded && !editingNow()) { try { render(); } catch (e) {} }
+  },
   /** v19: lets the Hub's own refresh timer use the same pull. */
   refresh: function (force) { return refreshRemote(!!force); },
   /** Overview: the People's availability card. */
@@ -1961,7 +1966,21 @@ window.OfficeTimeOff = {
 /* ---------- v20: District Days (made like a custom holiday; shown on the calendar, Office Hub phone app Today and District Day tabs) ---------- */
 function ddList() { return Array.isArray(st.districtDays) ? st.districtDays : []; }
 function ddEnd(x) { return (x.end && x.end >= x.date) ? x.end : x.date; }
-function ddAt(s) { var f = null; ddList().forEach(function (x) { if (!f && x && x.date && x.date <= s && ddEnd(x) >= s) f = x; }); return f; }
+function ddAt(s) { var f = null; ddList().forEach(function (x) { if (!f && x && x.date && x.date <= s && ddEnd(x) >= s) f = x; }); return f || plannerDdAt(s); }   // v30: + District Day planner days (Hub days first)
+/* v30: District Days from the Trello District Day planner (Phone Addon v16). Shown on the calendar only, with the same navy bar.
+   Kept outside st, so they are never saved with Time Off data and never appear in the editable District Days list above. */
+var PLANNER_DD = { list: [], json: '[]', byDate: {} };
+function plannerDdSet(list) {
+  var clean = (Array.isArray(list) ? list : []).filter(function (p) { return p && /^\d{4}-\d{2}-\d{2}$/.test(String(p.date || '')); })
+    .map(function (p) { return { date: String(p.date), title: String(p.title || '').slice(0, 80), fin: p.fin ? 1 : 0 }; });
+  var j = JSON.stringify(clean);
+  if (j === PLANNER_DD.json) return false;
+  var by = {};
+  clean.forEach(function (p) { by[p.date] = { id: 'pl-' + p.date, date: p.date, end: '', name: p.title || 'District Day', note: 'From the District Day planner' + (p.fin ? '' : ' (draft)'), src: 'planner' }; });
+  PLANNER_DD = { list: clean, json: j, byDate: by };
+  return true;
+}
+function plannerDdAt(s) { return PLANNER_DD.byDate[s] || null; }
 function ddTipText(x) { return ['District Day' + (x.name && x.name !== 'District Day' ? ': ' + x.name : ''), x.note || '', x.end && x.end > x.date ? fShort(x.date) + ' – ' + fShort(x.end) : ''].filter(Boolean).join('\n'); }
 function ddCardHtml() {
   var T = todayStr(), list = ddList().filter(function (x) { return x && x.date && ddEnd(x) >= addDays(T, -60); }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });

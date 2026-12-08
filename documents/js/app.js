@@ -1763,6 +1763,7 @@ function bootAll() {
       try { s = store.prime(cfg, b.hub); } catch (e) { return legacy(); }
       b.cfg = cfg; BOOT = b;
       if (b.cal && b.cal.base) window.OH_CAL = { base: String(b.cal.base) };   // v25: calendar links go through the office Worker
+      if (Array.isArray(b.plannerDays)) plannerDays(b.plannerDays);   // v30: District Day planner days for the calendar
       return [s, who, r[1][1], r[1][2]];
     });
   });
@@ -2359,6 +2360,13 @@ function annSend() {
   });
 }
 
+/* v30: District Days from the Trello District Day planner (Phone Addon v16). Read-only: handed to the Time Off calendar,
+   never saved. With an older office script nothing arrives and the calendar shows the Hub's District Days only, as before. */
+function plannerDays(list) {
+  window.OH_PLANNER_DD = list;
+  if (window.OfficeTimeOff && window.OfficeTimeOff.setPlannerDays) window.OfficeTimeOff.setPlannerDays(list);
+}
+
 /* cheap change checks: one small answer instead of three full reloads */
 var STAMP = { last: null, ok: false, at: 0, busy: false };
 function stampCheck() {
@@ -2368,6 +2376,7 @@ function stampCheck() {
     STAMP.busy = false;
     STAMP.fail = (r && r.ok && r.hub) ? 0 : (STAMP.fail || 0) + 1;
     if (!r || !r.ok || !r.hub) { if (r && !r.ok && r.code) STAMP.off = true; STAMP.ok = false; return; }   // older office script: the 45-second reloads carry on
+    if (Array.isArray(r.pd)) plannerDays(r.pd);   // v30: a new, moved or deleted planner day shows within about 15 seconds
     var was = STAMP.last; STAMP.last = r; STAMP.ok = true; STAMP.at = Date.now();
     if (!was) return;
     if (r.hub !== was.hub) pollNow(true);
