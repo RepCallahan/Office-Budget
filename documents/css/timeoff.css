@@ -505,3 +505,11 @@
 /* v32b: multi-day bar crossing a District Day: text shown in the longest visible part outside the column */
 .to-scope .mcal-bar .mcal-bar-label.dd-src { visibility: hidden; }
 .to-scope .mcal-bar .mcal-bar-label.dd-seg { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 6px; box-sizing: border-box; }
+
+/* v33: time off admin update (hours, staff balances, comp time earned, admin edit/delete) */
+.to-scope .pend-acts { display: flex; gap: 12px; margin-top: 8px; }
+.to-scope .p-who-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg, #f6f8fb); }
+.to-scope .bal-cell { color: var(--navy); font-size: 13.5px; white-space: nowrap; }
+.to-scope .bal-cell b { font-size: 15px; font-weight: 650; }
+.to-scope .bal-cell.neg, .to-scope .bal-cell.neg b { color: var(--red); }
+.to-scope .tbl td .text-act { margin-top: 4px; }
