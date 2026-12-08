@@ -2,7 +2,17 @@
 
 A free, private Trello Power-Up. It adds an **Office Hub** button to the board header. It opens a full-screen window where staff find office announcements first, then documents and memos (kept on Google Drive). Click **Open** to read a Google Drive file inside the app (with a Back button, a small Open in new tab link, and the Sign button if a signature is needed). Links that are not Google Drive files still open in a new tab.
 
-Version: `20261208a`
+Version: `20261208b`
+
+## New in v34: monthly hours, I'm back, made up time, change an approved request
+
+Works with the **Phone Addon v21** and **Email v17** (the Hub works on its own; the phone and emails need the new scripts).
+
+- **Staff balances > Set hours:** choose "All on January 1" (the default, same as before) or "Added each month" and type the monthly hours (up to 3 decimals). Hours are added on the 1st of each month, counting from the as-of date; carryover applies at the year start. Shown as "+X hr/mo".
+- **I'm back:** on an approved request happening today, staff pick the time they are back (defaults to now). An admin approves; the request then ends at that time and the unused hours return. The original times stay in the request history.
+- **Made up time:** staff add hours, the date worked and a note to an approved request. After an admin approves, the hours go back to the same policy (never more than the request's hours). Comp time is unchanged.
+- **Change an approved request:** staff can change dates or times of their own approved request. It is a waiting change that any admin approves. Until then the original approved times stay in effect and keep counting. If approved, the new times replace the old ones and the balance adjusts; if rejected, the original stays. Both versions are kept. Cancelling an approved request still needs no approval.
+- Admins see all three under Approvals (Pending, and the "Back, Made Up & Changes" tab). Emails and phone notifications go to admins when sent and to the staff member when decided. Reasons and notes stay admin-only.
 
 ## New in v30: District Day planner days on the calendar
 

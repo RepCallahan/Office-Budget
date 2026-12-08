@@ -183,6 +183,9 @@ function normalize(o) {
   if (!o.names || typeof o.names !== 'object') o.names = {};
   if (!o.hrBalances || typeof o.hrBalances !== 'object' || Array.isArray(o.hrBalances)) o.hrBalances = {};   // v33
   if (!Array.isArray(o.compEarned)) o.compEarned = [];   // v33
+  if (!Array.isArray(o.earlyReturns)) o.earlyReturns = [];   // v34
+  if (!Array.isArray(o.madeUp)) o.madeUp = [];   // v34
+  if (!Array.isArray(o.reqChanges)) o.reqChanges = [];   // v34
   o.v = 12;
   o.me = st ? st.me : ''; o.staff = st ? st.staff : [];
   return o;
@@ -563,7 +566,15 @@ function schedLabel(id) {   // v28: adds partial-hours days and a dated schedule
 }
 function workdaysFor(id, a, b) { var al = schedAlways(id), out = [], s = a, g = 0; while (s <= b && g++ < 400) { if (al || (worksOn(id, s) && !isClosedHol(s))) out.push(s); s = addDays(s, 1); } return out; }
 function workdays(a, b) { var out = [], s = a, g = 0; while (s <= b && g++ < 400) { if (!isWE(s) && !isClosedHol(s)) out.push(s); s = addDays(s, 1); } return out; }
-function hoursOf(r) { return reqHoursSum(r.emp, r.start, r.end, r.mode === 'custom', r.from, r.to); }   // v28: partial-hours days count only the scheduled hours
+function dayStartMin(empId, s) { var w = schedDayWin(empId, s), o = officeWinOf(st.settings); return w ? tmin(w.from) : o ? tmin(o.from) : 480; }   // v34: when that day starts: schedule window, else office hours, else 8:00 AM
+function hoursOf(r) {   // v28: partial-hours days count only the scheduled hours. v34: an approved "I'm back" time (endT) cuts the last day short
+  var h = reqHoursSum(r.emp, r.start, r.end, r.mode === 'custom', r.from, r.to);
+  if (r.endT && r.mode !== 'custom' && /^\d\d:\d\d$/.test(r.endT) && workdaysFor(r.emp, r.end, r.end).length) {
+    var full = schedDayHours(r.emp, r.end), part = Math.min(full, Math.max(0, (tmin(r.endT) - dayStartMin(r.emp, r.end)) / 60));
+    h = h - full + part;
+  }
+  return h;
+}
 function daysOf(r) { return hoursOf(r) / schedBaseHours(r.emp); }
 function period(t) {
   var y = pd(t).getFullYear(); var s = y + '-' + p2(st.settings.ysM) + '-' + p2(st.settings.ysD);
@@ -593,13 +604,18 @@ function polKey(p) {
 }
 /* v33: every amount below is in mh (thousandths of an hour). Older entries saved in days are read as days x hours per day. */
 function adjMh(a) { return a && a.mh != null && a.mh !== '' && isFinite(+a.mh) ? Math.round(+a.mh) : daysToMh(a ? a.days : 0); }
+function muEff(c) {   // v34: made up hours count from the later of the day worked and the day an admin approved them (waiting ones: today), so a late approval is never lost to an earlier HR date
+  var d = c.date || '', a = c.status === 'approved' && c.at ? fd(new Date(c.at)) : todayStr();
+  return a > d ? a : d;
+}
 function rawUsed(empId, polId, per) {
-  var used = 0, pend = 0, adj = 0, earn = 0, epend = 0, inP = function (d) { return d >= per.start && d <= per.end; };
+  var used = 0, pend = 0, adj = 0, earn = 0, epend = 0, mu = 0, mupend = 0, inP = function (d) { return d >= per.start && d <= per.end; };
   st.adjustments.forEach(function (a) { if (a.emp === empId && a.pol === polId && inP(a.date)) adj += adjMh(a); });
   st.requests.forEach(function (r) { if (r.emp === empId && r.pol === polId && inP(r.start)) { if (r.status === 'approved') used += mhOf(r); else if (r.status === 'pending') pend += mhOf(r); } });
   (st.usedArchive || []).forEach(function (a) { if (a.emp === empId && a.pol === polId && inP(a.date)) used += adjMh(a); }); // v19: cleaned-up history still counts
   (st.compEarned || []).forEach(function (c) { if (c && c.emp === empId && c.pol === polId && inP(c.date)) { if (c.status === 'approved') earn += Math.round(+c.mh || 0); else if (c.status === 'pending') epend += Math.round(+c.mh || 0); } });   // v33: comp time earned
-  return { used: used, pend: pend, adj: adj + earn, adjOnly: adj, earn: earn, epend: epend };
+  (st.madeUp || []).forEach(function (c) { if (c && c.emp === empId && c.pol === polId && inP(muEff(c))) { if (c.status === 'approved') mu += Math.round(+c.mh || 0); else if (c.status === 'pending') mupend += Math.round(+c.mh || 0); } });   // v34: made up time
+  return { used: used, pend: pend, adj: adj + earn + mu, adjOnly: adj, earn: earn, epend: epend, mu: mu, mupend: mupend };
 }
 function accruedOf(p, per, t) {
   var lim = polLimitMh(p) || 0;
@@ -619,24 +635,29 @@ function hrYearMh(p, e) { return e.yearMh != null && e.yearMh !== '' && isFinite
 /* v33 HR balance: an admin typed the hours the person has now (as of a date) and the hours added at each year start.
    Running balance = hours now + yearly additions + adjustments + comp time earned - approved time off since that date.
    At each year end the policy's carryover rule applies (as before). Pending is shown, not taken off. */
-function hrBalance(p, empId, e, per) {
-  var from = e.asOf, bal = Math.round(+e.mh) || 0, yr = hrYearMh(p, e), credits = 0, expired = 0, g = 0, carry = polCarryMh(p), ny = nextYearStart(from);
+function firstsIn(a, b) { if (!a || !b || b <= a) return 0; var A = pd(a), B = pd(b); return Math.max(0, (B.getFullYear() - A.getFullYear()) * 12 + (B.getMonth() - A.getMonth())); }   // v34: how many 1st-of-month dates fall after a and up to b
+function hrMonthMh(e) { return e && e.accr === 'month' && e.monthMh != null && e.monthMh !== '' && isFinite(+e.monthMh) ? Math.max(0, Math.round(+e.monthMh)) : 0; }
+function hrBalance(p, empId, e, per, tEff) {
+  var mon = !!e && e.accr === 'month', mm = hrMonthMh(e), from = e.asOf, bal = Math.round(+e.mh) || 0, yr = mon ? 0 : hrYearMh(p, e), credits = 0, expired = 0, g = 0, carry = polCarryMh(p), ny = nextYearStart(from);
   while (ny <= per.start && g++ < 60) {
     var u = rawUsed(empId, p.id, { start: from, end: addDays(ny, -1) });
     bal += u.adj - u.used;
+    if (mon) bal += firstsIn(from, addDays(ny, -1)) * mm;   // v34: monthly credits through the year end
     var kept = bal <= 0 ? 0 : (carry === 'all' ? bal : Math.min(bal, carry || 0));
     expired += bal - kept; bal = kept + yr; credits += yr; from = ny; ny = nextYearStart(from);
+    if (mon && pd(from).getDate() === 1) { bal += mm; credits += mm; }   // the credit for the year start day itself
   }
   var u2 = rawUsed(empId, p.id, { start: from, end: per.end });   // from is the HR date or the latest year start
-  return { mode: 'hr', base: Math.round(+e.mh) || 0, asOf: e.asOf, since: from, yearly: yr, credits: credits, expired: expired, limit: yr, accrued: bal, carry: 0,
-    allow: bal, adj: u2.adj, adjOnly: u2.adjOnly, earn: u2.earn, epend: u2.epend, used: u2.used, pend: u2.pend, remaining: bal + u2.adj - u2.used };
+  var upTo = tEff && tEff < per.end ? tEff : per.end, cm = mon ? firstsIn(from, upTo) * mm : 0;   // v34: monthly credits so far in this year
+  return { mode: 'hr', accr: mon ? 'month' : 'year', monthly: mm, mcredit: cm, start: bal, base: Math.round(+e.mh) || 0, asOf: e.asOf, since: from, yearly: yr, credits: credits, expired: expired, limit: mon ? mm * 12 : yr, accrued: bal + cm, carry: 0,
+    allow: bal + cm, adj: u2.adj, adjOnly: u2.adjOnly, earn: u2.earn, epend: u2.epend, mu: u2.mu, mupend: u2.mupend, used: u2.used, pend: u2.pend, remaining: bal + cm + u2.adj - u2.used };
 }
 function balance(empId, polId, t) {
   var p = pol(polId); t = t || todayStr(); var per = period(t);
-  var e = hrEntry(empId, polId); if (e && p) return hrBalance(p, empId, e, per);
+  var e = hrEntry(empId, polId); if (e && p) return hrBalance(p, empId, e, per, t < todayStr() ? todayStr() : t);
   if (!hasLimit(p) && !isCompPol(p)) return { allow: 0, adj: 0, used: 0, pend: 0, remaining: 0, none: true };
   var u = rawUsed(empId, polId, per), acc = hasLimit(p) ? accruedOf(p, per, t < todayStr() ? todayStr() : t) : 0, carry = carryOf(p, empId, per);
-  return { mode: 'limit', hasLimit: hasLimit(p), limit: polLimitMh(p) || 0, accrued: acc, carry: carry, allow: acc + carry, adj: u.adj, adjOnly: u.adjOnly, earn: u.earn, epend: u.epend, used: u.used, pend: u.pend, remaining: acc + carry + u.adj - u.used };
+  return { mode: 'limit', hasLimit: hasLimit(p), limit: polLimitMh(p) || 0, accrued: acc, carry: carry, allow: acc + carry, adj: u.adj, adjOnly: u.adjOnly, earn: u.earn, epend: u.epend, mu: u.mu, mupend: u.mupend, used: u.used, pend: u.pend, remaining: acc + carry + u.adj - u.used };
 }
 function polRuleText(p) {
   var out = [];
@@ -654,7 +675,7 @@ function reqStatusBadge(r) { return r && r.del ? '<span class="badge off">Delete
 function statusBadge(s) { var c = s === 'approved' ? 'ok' : s === 'rejected' ? 'bad' : s === 'cancelled' ? 'off' : ''; return '<span class="badge ' + c + '">' + s.charAt(0).toUpperCase() + s.slice(1) + '</span>'; }
 function durText(r) { return hrs(mhOf(r)); }   // v33: hours
 function durPlain(r) { return hrs(mhOf(r)); }
-function dateText(r) { return fRange(r.start, r.end) + (r.mode === 'custom' ? '<div class="sub"><b>' + tlabel(r) + '</b>' + (r.start !== r.end ? ' each day' : '') + '</div>' : ''); }
+function dateText(r) { return fRange(r.start, r.end) + (r.mode === 'custom' ? '<div class="sub"><b>' + tlabel(r) + '</b>' + (r.start !== r.end ? ' each day' : '') + '</div>' : (r.endT ? '<div class="sub"><b>Back at ' + fT(r.endT) + '</b> on the last day</div>' : '')); }
 /* ---------- ui helpers ---------- */
 var toastT;
 function toast(msg) { var t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(function () { t.hidden = true; }, 3200); if (typeof window.toastTimer !== 'undefined') clearTimeout(window.toastTimer); }
@@ -690,6 +711,9 @@ var EM_EVENTS = [
   ['submitted', 'Request submitted'], ['approved', 'Request approved'], ['rejected', 'Request rejected'],
   ['cancelled', 'Request cancelled'], ['edited', 'Request changed by an admin'], ['deleted', 'Request deleted by an admin'],
   ['comp_submitted', 'Comp time earned: submitted'], ['comp_approved', 'Comp time earned: approved'], ['comp_rejected', 'Comp time earned: rejected'],
+  ['back_submitted', 'I’m back: submitted'], ['back_approved', 'I’m back: approved'], ['back_rejected', 'I’m back: rejected'],
+  ['madeup_submitted', 'Made up time: submitted'], ['madeup_approved', 'Made up time: approved'], ['madeup_rejected', 'Made up time: rejected'],
+  ['change_submitted', 'Change to approved time off: submitted'], ['change_approved', 'Change to approved time off: approved'], ['change_rejected', 'Change to approved time off: rejected'],
   ['reminder', 'Reminder: requests waiting'], ['upcoming', 'Upcoming time off reminder'], ['digest', 'Weekly who’s out digest']];
 var EM_FIELDS = [
   ['name', 'Employee name'], ['type', 'Time off type'], ['dates', 'Dates'], ['hours', 'Custom hours (out times)'],
@@ -726,6 +750,33 @@ function emDefaults() {
       comp_rejected: { on: true, req: true, app: false,
         subj: { req: 'Comp time: Not approved - {name} ({dates})', app: 'Comp time: Not approved - {name} ({dates})' },
         intro: { req: 'Comp time not approved - {name}', app: 'Comp time not approved - {name}' } },
+      back_submitted: { on: true, req: false, app: true,
+        subj: { req: 'Time off: I’m back sent - {name}, {type} ({dates})', app: 'Time off: I’m back - {name}, {type} ({dates})' },
+        intro: { req: 'I’m back sent - {name}', app: 'I’m back - {name}' } },
+      back_approved: { on: true, req: true, app: false,
+        subj: { req: 'Time off: I’m back approved - {name}, {type} ({dates})', app: 'Time off: I’m back approved - {name}, {type} ({dates})' },
+        intro: { req: 'I’m back approved - {name}', app: 'I’m back approved - {name}' } },
+      back_rejected: { on: true, req: true, app: false,
+        subj: { req: 'Time off: I’m back not approved - {name}, {type} ({dates})', app: 'Time off: I’m back not approved - {name}, {type} ({dates})' },
+        intro: { req: 'I’m back not approved - {name}', app: 'I’m back not approved - {name}' } },
+      madeup_submitted: { on: true, req: false, app: true,
+        subj: { req: 'Made up time: Received - {name}, {type} ({dates})', app: 'Made up time: New entry - {name}, {type} ({dates})' },
+        intro: { req: 'Made up time received - {name}', app: 'Made up time - {name}' } },
+      madeup_approved: { on: true, req: true, app: false,
+        subj: { req: 'Made up time: Approved - {name}, {type} ({dates})', app: 'Made up time: Approved - {name}, {type} ({dates})' },
+        intro: { req: 'Made up time approved - {name}', app: 'Made up time approved - {name}' } },
+      madeup_rejected: { on: true, req: true, app: false,
+        subj: { req: 'Made up time: Not approved - {name}, {type} ({dates})', app: 'Made up time: Not approved - {name}, {type} ({dates})' },
+        intro: { req: 'Made up time not approved - {name}', app: 'Made up time not approved - {name}' } },
+      change_submitted: { on: true, req: false, app: true,
+        subj: { req: 'Time off: Change sent - {name}, {type} ({dates})', app: 'Time off: Change to approved time off - {name}, {type} ({dates})' },
+        intro: { req: 'Change sent - {name}', app: 'Change to approved time off - {name}' } },
+      change_approved: { on: true, req: true, app: false,
+        subj: { req: 'Time off: Change approved - {name}, {type} ({dates})', app: 'Time off: Change approved - {name}, {type} ({dates})' },
+        intro: { req: 'Change approved - {name}', app: 'Change approved - {name}' } },
+      change_rejected: { on: true, req: true, app: false,
+        subj: { req: 'Time off: Change not approved - {name}, {type} ({dates})', app: 'Time off: Change not approved - {name}, {type} ({dates})' },
+        intro: { req: 'Change not approved - {name}', app: 'Change not approved - {name}' } },
       upcoming: { on: false, req: true, app: true,
         subj: { req: 'Time off: Upcoming - {name}, {type} ({dates})', app: 'Time off: Upcoming - {name}, {type} ({dates})' },
         intro: { req: 'Upcoming - {name}', app: 'Upcoming - {name}' } },
@@ -760,13 +811,16 @@ function emCtx(kind, r, list) {
     approvers: approvers().map(function (a) { return a.name; }).join(' and ') || 'the office', office: 'Callahan Office', count: list ? String(list.length) : '1' };
 }
 function stText(r) { return r.del ? 'Deleted' : r.status.charAt(0).toUpperCase() + r.status.slice(1); }   // v33
-function isoRange(r) { if (r && r.cmp) return r.date; return r.start === r.end ? r.start : r.start + ' to ' + r.end; }
+function isoRange(r) { if (r && r.ch) return isoRange(r.nw); if (r && (r.cmp || r.mu)) return r.date; if (r && r.bk) { var q_ = entReq(r); return q_ ? isoRange(q_) : r.date; } return r.start === r.end ? r.start : r.start + ' to ' + r.end; }
 function ctStamp(iso) {
   try { return new Date(iso).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }).replace(/, (\d{1,2}:\d{2})/, ' $1').replace(/\u202f/g, ' ') + ' CT'; } catch (e) { return fStamp(iso); }
 }
 function fillTpl(s, ctx) { return String(s || '').replace(/\{(\w+)\}/g, function (m, k) { return ctx[k] != null ? ctx[k] : m; }); }
 function emFieldRows(aud, r) {
   if (r && r.cmp) return compFieldRows(aud, r);   // v33
+  if (r && r.bk) return backFieldRows(aud, r);   // v34
+  if (r && r.mu) return muFieldRows(aud, r);   // v34
+  if (r && r.ch) return chFieldRows(aud, r);   // v34
   var f = emCfg().fields[aud], rows = [], p = pol(r.pol), e = emp(r.emp);
   function add(k, label, v) { if (f.indexOf(k) >= 0 && v) rows.push([label, v]); }
   add('name', 'Who', e.name);
@@ -806,8 +860,11 @@ function compFieldRows(aud, c) {   // v33: comp time earned
 var EM_FROM = 'Callahan Office Time Off';
 var EM_BADGE = { submitted: ['New request', '#e8890c'], approved: ['Approved', '#15803d'], rejected: ['Rejected', '#c2410c'], cancelled: ['Cancelled', '#6b7280'],
   edited: ['Changed', '#1b365d'], deleted: ['Deleted', '#6b7280'], comp_submitted: ['Comp time earned', '#e8890c'], comp_approved: ['Approved', '#15803d'], comp_rejected: ['Not approved', '#c2410c'],
+  back_submitted: ['I’m back', '#e8890c'], back_approved: ['Approved', '#15803d'], back_rejected: ['Not approved', '#c2410c'],
+  madeup_submitted: ['Made up time', '#e8890c'], madeup_approved: ['Approved', '#15803d'], madeup_rejected: ['Not approved', '#c2410c'],
+  change_submitted: ['Change requested', '#e8890c'], change_approved: ['Change approved', '#15803d'], change_rejected: ['Not approved', '#c2410c'],
   reminder: ['Waiting for approval', '#e8890c'], upcoming: ['Upcoming', '#1b365d'], digest: ['Who’s out', '#1b365d'] };
-var EM_TITLE = { submitted: 'Time Off Request', approved: 'Time Off Request', rejected: 'Time Off Request', cancelled: 'Time Off Request', edited: 'Time Off Request', deleted: 'Time Off Request', comp_submitted: 'Comp Time Earned', comp_approved: 'Comp Time Earned', comp_rejected: 'Comp Time Earned', reminder: 'Time Off Reminder', upcoming: 'Time Off Reminder', digest: 'Who’s Out This Week' };
+var EM_TITLE = { submitted: 'Time Off Request', approved: 'Time Off Request', rejected: 'Time Off Request', cancelled: 'Time Off Request', edited: 'Time Off Request', deleted: 'Time Off Request', comp_submitted: 'Comp Time Earned', comp_approved: 'Comp Time Earned', comp_rejected: 'Comp Time Earned', back_submitted: 'Early Return', back_approved: 'Early Return', back_rejected: 'Early Return', madeup_submitted: 'Made Up Time', madeup_approved: 'Made Up Time', madeup_rejected: 'Made Up Time', change_submitted: 'Time Off Change', change_approved: 'Time Off Change', change_rejected: 'Time Off Change', reminder: 'Time Off Reminder', upcoming: 'Time Off Reminder', digest: 'Who’s Out This Week' };
 function sealSrc() { var i = document.querySelector('.sidebar-logo'); return i ? i.src : ''; }
 function withBanner(html) { return String(html || '').split('__TO_SEAL__').join(sealSrc()); }
 function emailHtml(aud, kind, r, list) {
@@ -865,6 +922,10 @@ function availability(day) {
       if (isToday && (nowM < tmin(r.from) || nowM >= tmin(r.to))) return { e: e, cls: 'in', txt: 'In the office', sub: nowM < tmin(r.from) ? 'Out ' + win + ' today' : 'Was out ' + win + ', back at ' + fT(r.to) };
       return { e: e, cls: 'part', txt: 'Out ' + win + ', back at ' + fT(r.to).replace(':00', ''), sub: p.name + ' · in the office the rest of the day' };
     }
+    if (r.endT && day === r.end) {   // v34: back early on the last day
+      if (isToday && nowM >= tmin(r.endT)) return { e: e, cls: 'in', txt: 'In the office', sub: 'Back at ' + fT(r.endT) };
+      return { e: e, cls: 'part', txt: 'Out until ' + fT(r.endT).replace(':00', ''), sub: p.name + ' · in the office the rest of the day' };
+    }
     return { e: e, cls: 'out', txt: 'Out all day', sub: p.name };
   });
 }
@@ -893,7 +954,7 @@ function rMine() {
     h += '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Policy</th><th>Dates</th><th>Duration</th><th>Reason</th><th>Status</th><th>Submitted</th><th></th></tr></thead><tbody>';
     mine.forEach(function (r) {
       var canC = (r.status === 'pending' || r.status === 'approved') && r.end >= todayStr();
-      h += '<tr><td><b>' + esc(pol(r.pol).name) + '</b></td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td><div class="wrap">' + esc(r.reason || '—') + (r.note ? '<div class="sub">Note: ' + esc(r.note) + '</div>' : '') + '</div></td><td>' + reqStatusBadge(r) + (r.del ? '<div class="sub">Deleted by ' + esc(emp(r.del.by).name) + '</div>' : r.edAt ? '<div class="sub">Changed by ' + esc(emp(r.edBy).name) + '</div>' : '') + (r.auto ? '<div class="sub">Auto-approved</div>' : '') + (r.override ? '<div class="sub">Added by ' + esc(emp(r.by).name) + ' (admin override)</div>' : '') + '</td><td class="sub">' + fStamp(r.submitted) + '</td><td class="acts">' + (canC ? '<button type="button" class="ghost sm" data-cancel="' + r.id + '">Cancel</button>' : '') + '</td></tr>';
+      h += '<tr><td><b>' + esc(pol(r.pol).name) + '</b></td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td><div class="wrap">' + esc(r.reason || '—') + (r.note ? '<div class="sub">Note: ' + esc(r.note) + '</div>' : '') + '</div></td><td>' + reqStatusBadge(r) + chgSub(r) + adjLines(r) + (r.auto ? '<div class="sub">Auto-approved</div>' : '') + (r.override ? '<div class="sub">Added by ' + esc(emp(r.by).name) + ' (admin override)</div>' : '') + '</td><td class="sub">' + fStamp(r.submitted) + '</td><td class="acts">' + (canC ? '<button type="button" class="ghost sm" data-cancel="' + r.id + '">Cancel</button>' : '') + (canChange(r) ? ' <button type="button" class="ghost sm" data-change="' + r.id + '">Change</button>' : '') + (canBack(r) ? ' <button type="button" class="ghost sm" data-back="' + r.id + '">I’m back</button>' : '') + (canMadeUp(r) ? ' <button type="button" class="ghost sm" data-madeup="' + r.id + '">Made up time</button>' : '') + (adjAll().filter(function (x) { return x.req === r.id && x.status === 'pending'; }).map(function (x) { return ' <button type="button" class="ghost sm" data-acancel="' + x.id + '" data-akind="' + adjKind(x) + '">Cancel ' + (x.bk ? 'I’m back' : x.ch ? 'change' : 'made up') + '</button>'; }).join('')) + '</td></tr>';
     });
     if (!mine.length) h += '<tr><td colspan="7" class="sub">No requests yet.</td></tr>';
     h += '</tbody></table></div></div>';
@@ -1466,20 +1527,22 @@ function rApprovals() {
   var cpend = (st.compEarned || []).filter(function (c) { return c && c.status === 'pending'; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
   var hist = st.requests.filter(function (r) { return r.status !== 'pending' && (histPol === 'all' || r.pol === histPol) && (histStat === 'all' || (histStat === 'deleted' ? !!r.del : (r.status === histStat && !(histStat === 'cancelled' && r.del)))) && (histEmp === 'all' || r.emp === histEmp); }).sort(function (a, b) { return a.start < b.start ? 1 : -1; });
   var h = '<div class="page-head"><div><h1>Approvals</h1><p class="page-sub">Requests waiting on you, and everything decided so far.</p></div><div class="head-actions"><button type="button" class="ghost" data-go-settab="notif">Email settings</button>' + (compPol() ? '<button type="button" class="ghost" data-comp-add="1">+ Add comp time</button>' : '') + '<button type="button" class="primary" data-add-for="1">+ Add time off for staff</button></div></div>';
-  h += '<div class="tabs" role="tablist">' + [['req', 'Requests'], ['comp', 'Comp Time Earned'], ['bal', 'Staff balances']].filter(function (t) { return t[0] !== 'comp' || compPol(); }).map(function (t) { return '<button type="button" class="chip' + (apprTab === t[0] ? ' is-active' : '') + '" data-appr-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>';
+  h += '<div class="tabs" role="tablist">' + [['req', 'Requests'], ['comp', 'Comp Time Earned'], ['adj', 'Back, Made Up & Changes'], ['bal', 'Staff balances']].filter(function (t) { return t[0] !== 'comp' || compPol(); }).map(function (t) { return '<button type="button" class="chip' + (apprTab === t[0] ? ' is-active' : '') + '" data-appr-tab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>';
   if (apprTab === 'bal') { $('sec-to-approvals').innerHTML = h + staffBalHtml(); return; }
   if (apprTab === 'comp' && compPol()) { $('sec-to-approvals').innerHTML = h + compAllHtml(); return; }
-  h += '<div class="card-head" style="margin-bottom:0"><h2>Pending (' + (pend.length + cpend.length) + ')</h2></div><div class="list">';
-  if (!pend.length && !cpend.length) h += '<div class="empty"><strong>All caught up</strong>No requests are waiting for approval.</div>';
+  if (apprTab === 'adj') { $('sec-to-approvals').innerHTML = h + adjAllHtml(); return; }   // v34
+  h += '<div class="card-head" style="margin-bottom:0"><h2>Pending (' + (pend.length + cpend.length + adjPending().length) + ')</h2></div><div class="list">';
+  if (!pend.length && !cpend.length && !adjPending().length) h += '<div class="empty"><strong>All caught up</strong>No requests are waiting for approval.</div>';
   pend.forEach(function (r) {
     var p0 = pol(r.pol), limited = hasBal(r.emp, p0), b = limited ? balance(r.emp, r.pol, r.start) : null, over = limited ? (b.remaining - mhOf(r)) : 0;
     h += '<div class="pend-card"><div class="pend-main"><h3>' + whoHtml(emp(r.emp)) + ' <span class="badge">' + esc(p0.name) + '</span></h3><div><b>' + fRange(r.start, r.end) + '</b>' + (r.mode === 'custom' ? ' · ' + tlabel(r) + (r.start !== r.end ? ' each day' : '') : '') + ' · ' + durText(r) + '</div>' +
-      (r.reason ? '<div>“' + esc(r.reason) + '”</div>' : '') + '<div class="ann-meta">Submitted ' + fStamp(r.submitted) + (r.edAt ? ' · changed by ' + esc(emp(r.edBy).name) : '') + (limited ? ' · remaining now ' + hrs(b.remaining) + ', after approval ' + hrs(over) : '') + '</div>' +
+      (r.reason ? '<div>“' + esc(r.reason) + '”</div>' : '') + '<div class="ann-meta">Submitted ' + fStamp(r.submitted) + (r.edAt ? ' · ' + (lastBackEdit(r) && lastBackEdit(r).back ? 'back early, approved by ' : 'changed by ') + esc(emp(r.edBy).name) : '') + (limited ? ' · remaining now ' + hrs(b.remaining) + ', after approval ' + hrs(over) : '') + '</div>' +
       (limited && over < 0 ? '<div class="need">Over the balance by ' + hrs(-over) + ' if approved.</div>' : '') + covWarnHtml(r) + covOverlapHtml(r) +
       '<div class="pend-acts">' + iconBtn('req-edit', r.id, 'Edit request', ICO_EDIT) + iconBtn('req-del', r.id, 'Delete request', ICO_DEL, true) + '</div></div>' +
       (canDecide(r) ? '<div class="e-btns"><button type="button" class="primary" data-decide="approve" data-id="' + r.id + '">Approve</button><button type="button" class="danger" data-decide="reject" data-id="' + r.id + '">Reject</button></div>' : '<div class="e-btns"><span class="sub">Another admin needs to approve your own request.</span></div>') + '</div>';
   });
   cpend.forEach(function (c) { h += compPendCard(c); });
+  adjPending().forEach(function (x) { h += adjPendCard(x); });   // v34
   h += '</div>';
   h += '<div class="card"><div class="card-head"><h2>History</h2></div><div class="filters">' +
     '<div class="field"><label for="to-f-pol">Policy</label><select id="to-f-pol"><option value="all">All policies</option>' + st.policies.map(function (p) { return '<option value="' + p.id + '"' + (histPol === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
@@ -1489,8 +1552,8 @@ function rApprovals() {
   hist.forEach(function (r) {
     var decided = r.override ? 'Added by ' + esc(emp(r.by).name) + ' (override)<br>' + fStamp(r.at) : r.auto && r.status !== 'cancelled' ? 'Auto-approved' : (r.by ? esc(emp(r.by).name) + '<br>' : '') + (r.at && !r.del ? fStamp(r.at) : '');
     if (r.del) decided = 'Deleted by ' + esc(emp(r.del.by).name) + '<br>' + fStamp(r.del.at);
-    else if (r.edAt) decided += '<br>Changed by ' + esc(emp(r.edBy).name) + ', ' + fStamp(r.edAt);
-    h += '<tr><td>' + whoHtml(emp(r.emp), 'who-sm') + '</td><td>' + esc(pol(r.pol).name) + '</td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td>' + tipCell(r.reason) + '</td><td>' + reqStatusBadge(r) + (r.override ? ' <span class="badge ovr">Admin override</span>' : '') + '</td><td class="sub">' + decided + '</td><td>' + tipCell(r.note) + '</td><td class="acts">' +
+    else if (r.edAt) decided += '<br>' + (lastBackEdit(r) && lastBackEdit(r).back ? 'Back early, approved by ' : 'Changed by ') + esc(emp(r.edBy).name) + ', ' + fStamp(r.edAt);
+    h += '<tr><td>' + whoHtml(emp(r.emp), 'who-sm') + '</td><td>' + esc(pol(r.pol).name) + '</td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td>' + tipCell(r.reason) + '</td><td>' + reqStatusBadge(r) + adjLines(r) + (r.override ? ' <span class="badge ovr">Admin override</span>' : '') + '</td><td class="sub">' + decided + '</td><td>' + tipCell(r.note) + '</td><td class="acts">' +
       (r.status === 'approved' ? iconBtn('req-edit', r.id, 'Edit request', ICO_EDIT) + iconBtn('req-del', r.id, 'Delete request', ICO_DEL, true) : '') + '</td></tr>';
   });
   if (!hist.length) h += '<tr><td colspan="9" class="sub">No requests match these filters.</td></tr>';
@@ -1642,8 +1705,8 @@ function decide(id, kind) {
 function balCardHtml(p, b, own) {
   var tot = b.allow + b.adj, pct = tot > 0 ? Math.min(100, Math.max(0, (b.used / tot) * 100)) : (b.used ? 100 : 0), neg = b.remaining <= 0, dl = '';
   if (b.mode === 'hr') {
-    dl += b.credits ? '<dt>Balance on ' + fShort(b.since) + '</dt><dd>' + hrs(b.allow) + '</dd>' : '<dt>Hours on ' + fShort(b.asOf) + ', ' + pd(b.asOf).getFullYear() + '</dt><dd>' + hrs(b.base) + '</dd>';
-    dl += '<dt>Added each year</dt><dd>' + hrs(b.yearly) + '</dd>';
+    dl += b.since !== b.asOf ? '<dt>Balance on ' + fShort(b.since) + '</dt><dd>' + hrs(b.start) + '</dd>' : '<dt>Hours on ' + fShort(b.asOf) + ', ' + pd(b.asOf).getFullYear() + '</dt><dd>' + hrs(b.base) + '</dd>';
+    if (b.accr === 'month') { dl += '<dt>Added each month</dt><dd>+' + hrs(b.monthly) + '</dd>'; if (b.mcredit) dl += '<dt>Added so far</dt><dd>+' + hrs(b.mcredit) + '</dd>'; } else dl += '<dt>Added each year</dt><dd>' + hrs(b.yearly) + '</dd>';
     if (b.expired > 0) dl += '<dt>Expired at year end</dt><dd class="neg">-' + hrs(b.expired) + '</dd>';
   } else {
     if (b.hasLimit) dl += '<dt>Yearly limit</dt><dd>' + hrs(b.limit) + '</dd>';
@@ -1651,10 +1714,12 @@ function balCardHtml(p, b, own) {
     if (b.carry) dl += '<dt>Carried over</dt><dd>+' + hrs(b.carry) + '</dd>';
   }
   if (b.earn) dl += '<dt>Comp time earned</dt><dd>+' + hrs(b.earn) + '</dd>';
+  if (b.mu) dl += '<dt>Made up time</dt><dd>+' + hrs(b.mu) + '</dd>';
   if (b.adjOnly) dl += '<dt>Adjustments</dt><dd class="' + (b.adjOnly < 0 ? 'neg' : '') + '">' + (b.adjOnly > 0 ? '+' : '') + hrs(b.adjOnly) + '</dd>';
   dl += '<dt>Used</dt><dd>' + hrs(b.used) + '</dd>';
   if (b.pend) dl += '<dt>Pending approval</dt><dd>' + hrs(b.pend) + '</dd>';
   if (b.epend) dl += '<dt>Earned, waiting for approval</dt><dd>' + hrs(b.epend) + '</dd>';
+  if (b.mupend) dl += '<dt>Made up, waiting for approval</dt><dd>' + hrs(b.mupend) + '</dd>';
   dl += '<dt>Remaining</dt><dd class="' + (b.remaining < 0 ? ' neg' : '') + '">' + hrs(b.remaining) + '</dd>';
   return '<div class="bal"><h3><span class="pol-swatch ' + polKey(p) + '"></span>' + esc(p.name) + '</h3><div class="bal-big' + (b.remaining < 0 ? ' neg' : '') + '">' + mhStr(b.remaining) + '<small>' + (Math.abs(b.remaining) === 1000 ? 'hr' : 'hrs') + ' left</small></div>' +
     '<div class="meter"><div class="meter-fill' + (neg ? ' is-warn' : '') + '" style="width:' + pct + '%"></div></div>' +
@@ -1749,6 +1814,308 @@ function decideComp(id, kind) {
       toast((approve ? 'Approved. ' + hrs(c.mh) + ' added.' : 'Rejected.') + (n ? ' ' + emp(c.emp).name + ' will get an email.' : ''));
     }, { danger: !approve, small: true });
 }
+/* ---------- v34: monthly accrual, I’m back (early return), made up time ---------- */
+function reqById(id) { return st.requests.filter(function (r) { return r.id === id; })[0] || null; }
+function bkOf(id) { return (st.earlyReturns || []).filter(function (x) { return x && x.id === id; })[0] || null; }
+function muOf(id) { return (st.madeUp || []).filter(function (x) { return x && x.id === id; })[0] || null; }
+function entReq(x) { return x && x.sampleReq ? x.sampleReq : reqById(x && x.req); }
+function backEntries(rid, status) { return (st.earlyReturns || []).filter(function (x) { return x && x.req === rid && (!status || x.status === status); }); }
+function muEntries(rid) { return (st.madeUp || []).filter(function (x) { return x && x.req === rid; }); }
+function muSum(rid, statuses) { var s = 0; muEntries(rid).forEach(function (x) { if (statuses.indexOf(x.status) >= 0) s += Math.round(+x.mh || 0); }); return s; }
+function muCapLeft(r) { return Math.max(0, mhOf(r) - muSum(r.id, ['approved', 'pending'])); }
+function canBack(r) { return !!r && r.emp === st.me && r.status === 'approved' && !r.del && r.start <= todayStr() && r.end >= todayStr() && !backEntries(r.id, 'pending').length; }
+function canMadeUp(r) { return !!r && r.emp === st.me && r.status === 'approved' && !r.del && muCapLeft(r) > 0; }
+function nowHM() { var n = new Date(); return p2(n.getHours()) + ':' + p2(n.getMinutes()); }
+/* the request as it would be if the person is back at this time on this day */
+function backApply(r, date, time) {
+  var c = {}; Object.keys(r).forEach(function (k) { c[k] = r[k]; });
+  if (r.mode === 'custom') { c.to = time; c.hrs = (tmin(time) - tmin(r.from)) / 60; } else { c.end = date; c.endT = time; }
+  return c;
+}
+function backCalc(r, date, time) {
+  if (!r || r.status !== 'approved' || r.del) return { err: 'This request is no longer approved.' };
+  if (!/^\d\d:\d\d$/.test(time || '')) return { err: 'Pick the time you are back.' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date || '') || date < r.start || date > r.end) return { err: 'This request is not happening on that day.' };
+  if (r.mode === 'custom') {
+    if (date !== r.start) return { err: 'This request is not happening on that day.' };
+    if (tmin(time) <= tmin(r.from)) return { err: 'That is before the request starts. Cancel the request instead.' };
+    if (tmin(time) >= tmin(r.to)) return { err: 'The request already ends by then.' };
+  } else if (!workdaysFor(r.emp, date, date).length) return { err: 'That day is not on the schedule.' };
+  var c = backApply(r, date, time), before = mhOf(r), after = mhOf(c);
+  if (after >= before) return { err: 'That would not return any hours.' };
+  if (after <= 0) return { err: 'That would return the whole request. Cancel the request instead.' };
+  return { ok: true, before: before, after: after, ret: before - after, c: c };
+}
+function lastBackEdit(r) { var e = Array.isArray(r.edits) ? r.edits : []; return e.length ? e[e.length - 1] : null; }
+function chgSub(r) {
+  var le = lastBackEdit(r);
+  if (r.del) return '<div class="sub">Deleted by ' + esc(emp(r.del.by).name) + '</div>';
+  if (!r.edAt) return '';
+  return '<div class="sub">' + (le && le.back ? 'Back early, approved by ' : le && le.chg ? 'Change approved by ' : 'Changed by ') + esc(emp(r.edBy).name) + '</div>';
+}
+function adjLines(r) {
+  var h = '';
+  backEntries(r.id).forEach(function (x) {
+    if (x.status === 'pending') h += '<div class="sub">I’m back sent for approval · ' + fT(x.time) + '</div>';
+    else if (x.status === 'approved') h += '<div class="sub">I’m back at ' + fT(x.time) + ' · ' + hrs(x.retMh) + ' returned</div>';
+  });
+  chEntries(r.id).forEach(function (x) {
+    if (x.status === 'pending') h += '<div class="sub">Change waiting for approval: ' + esc(chWhen(x.nw)) + ' (the approved time stays until then)</div>';
+    else if (x.status === 'rejected') h += '<div class="sub">Change not approved' + (x.note ? ': ' + esc(x.note) : '') + '</div>';
+  });
+  var ma = muSum(r.id, ['approved']), mp = muSum(r.id, ['pending']);
+  if (ma) h += '<div class="sub">Made up ' + hrs(ma) + '</div>';
+  if (mp) h += '<div class="sub">Made up ' + hrs(mp) + ' waiting for approval</div>';
+  return h;
+}
+function backDialog(id) {
+  var r = reqById(id); if (!r || !canBack(r)) return;
+  var T = todayStr(), p = pol(r.pol);
+  modal('I’m back',
+    '<p class="muted"><b>' + esc(p ? p.name : '') + '</b> · ' + fRange(r.start, r.end) + (r.mode === 'custom' ? ' · ' + tlabel(r) : '') + ' · ' + durPlain(r) + '</p>' +
+    '<div class="field" style="max-width:240px"><label for="bk-t">Time you are back</label><input type="time" id="bk-t" step="60" value="' + nowHM() + '"></div>' +
+    '<div class="summary" id="bk-sum"></div>' +
+    '<p class="muted small-note">An admin has to approve this. Your hours come back after they do.</p>',
+    'Send for approval', function () {
+      var t = $('bk-t').value, c = backCalc(r, T, t); if (!c.ok) return c.err;
+      var now = new Date().toISOString(), x = { id: uid(), bk: 1, req: r.id, emp: r.emp, pol: r.pol, date: T, time: t, retMh: c.ret, status: 'pending', submitted: now, by: null, at: null, note: '' };
+      st.earlyReturns = st.earlyReturns || []; st.earlyReturns.push(x);
+      var n = notify('back_submitted', x); save(); render(); refreshNav();
+      toast('Sent for approval: back at ' + fT(t) + '.' + (n ? ' Email notification on its way.' : ''));
+    }, { small: true, init: function () {
+      var upd = function () { var c = backCalc(r, T, $('bk-t').value), s = $('bk-sum'); s.className = 'summary' + (c.ok ? '' : ' warn'); s.textContent = c.ok ? 'Counts ' + hrs(c.after) + ' of ' + hrs(c.before) + ' · ' + hrs(c.ret) + ' of ' + (p ? p.name : 'time off') + ' come back after approval.' : c.err; };
+      $('bk-t').addEventListener('input', upd); $('bk-t').addEventListener('change', upd); upd();
+    } });
+}
+function applyBack(r, x, c) {
+  var before = reqSnap(r), evB = icsReqEvents(r), now = new Date().toISOString();
+  if (r.mode === 'custom') { r.to = x.time; r.hrs = (tmin(r.to) - tmin(r.from)) / 60; } else { r.end = x.date; r.endT = x.time; }
+  x.retMh = c.ret;
+  r.edits = (Array.isArray(r.edits) ? r.edits : []).concat([{ by: st.me, at: now, before: before, back: x.id }]).slice(-20); r.edAt = now; r.edBy = st.me;
+  var keep = icsReqEvents(r).map(function (e) { return e.uid; }); icsGoneAdd(evB.filter(function (e) { return keep.indexOf(e.uid) < 0; }));
+}
+function decideBack(id, kind) {
+  var x = bkOf(id); if (!x || x.status !== 'pending' || !canDecideComp(x)) return;
+  var r = reqById(x.req), approve = kind === 'approve', c0 = approve ? backCalc(r, x.date, x.time) : null, p = pol(x.pol);
+  modal(approve ? 'Approve I’m back' : 'Reject I’m back',
+    '<p class="muted"><b>' + esc(emp(x.emp).name) + '</b> · ' + esc(p ? p.name : '') + (r ? ' · ' + fRange(r.start, r.end) : '') + '<br>Back at <b>' + fT(x.time) + '</b> on ' + fLong(x.date) + '</p>' +
+    (approve ? (c0.ok ? '<div class="summary">' + hrs(c0.ret) + ' of ' + esc(p ? p.name : '') + ' go back. The request becomes ' + hrs(c0.after) + ' (was ' + hrs(c0.before) + ').</div>' : '<div class="summary warn">' + esc(c0.err) + '</div>') : '') +
+    '<div class="field"><label for="bd-note">Note to ' + esc(emp(x.emp).name) + ' <span class="opt">(optional)</span></label><textarea class="sm" id="bd-note" maxlength="1000"></textarea></div>',
+    approve ? 'Approve' : 'Reject', function () {
+      var c = null; if (approve) { c = backCalc(r, x.date, x.time); if (!c.ok) return c.err; applyBack(r, x, c); }
+      x.status = approve ? 'approved' : 'rejected'; x.by = st.me; x.at = new Date().toISOString(); x.note = $('bd-note').value.trim();
+      var n = notify(approve ? 'back_approved' : 'back_rejected', x); save(); render(); refreshNav();
+      toast((approve ? 'Approved. ' + hrs(c.ret) + ' returned.' : 'Rejected.') + (n ? ' ' + emp(x.emp).name + ' will get an email.' : ''));
+    }, { danger: !approve, small: true });
+}
+function madeUpDialog(id) {
+  var r = reqById(id); if (!r || !canMadeUp(r)) return;
+  var p = pol(r.pol), left = muCapLeft(r);
+  modal('Made up time',
+    '<p class="muted"><b>' + esc(p ? p.name : '') + '</b> · ' + fRange(r.start, r.end) + (r.mode === 'custom' ? ' · ' + tlabel(r) : '') + ' · ' + durPlain(r) + '<br>You can add up to ' + hrs(left) + ' for this request.</p>' +
+    '<div class="form-grid"><div class="field"><label for="mu-hrs">Hours made up</label><input type="text" inputmode="decimal" id="mu-hrs" placeholder="e.g. 2.5"></div>' +
+    '<div class="field"><label for="mu-date">Date worked</label><input type="date" id="mu-date" value="' + todayStr() + '"></div></div>' +
+    '<div class="field"><label for="mu-note">Note</label><input type="text" id="mu-note" maxlength="200" placeholder="e.g. Worked Saturday morning"></div>' +
+    '<p class="muted small-note">An admin has to approve this. The hours go back to your ' + esc(p ? p.name : '') + '.</p>',
+    'Send for approval', function () {
+      var mh = mhParse($('mu-hrs').value), dt = $('mu-date').value, what = $('mu-note').value.trim();
+      if (!(mh > 0) || mh > 24000) return 'Enter the hours, like 2.5 (more than 0, up to 24, up to 3 decimals).';
+      if (mh > muCapLeft(r)) return 'That is more than the ' + hrs(muCapLeft(r)) + ' left on this request.';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return 'Pick the date you worked.';
+      if (!what) return 'Add a short note.';
+      var x = { id: uid(), mu: 1, req: r.id, emp: r.emp, pol: r.pol, mh: mh, date: dt, what: what, status: 'pending', submitted: new Date().toISOString(), by: null, at: null, note: '' };
+      st.madeUp = st.madeUp || []; st.madeUp.push(x);
+      var n = notify('madeup_submitted', x); save(); render(); refreshNav();
+      toast('Made up time sent for approval: ' + hrs(mh) + '.' + (n ? ' Email notification on its way.' : ''));
+    }, { small: true });
+}
+function decideMadeUp(id, kind) {
+  var x = muOf(id); if (!x || x.status !== 'pending' || !canDecideComp(x)) return;
+  var r = reqById(x.req), approve = kind === 'approve', p = pol(x.pol), b = p && hasBal(x.emp, p) ? balance(x.emp, x.pol, x.date) : null;
+  modal(approve ? 'Approve made up time' : 'Reject made up time',
+    '<p class="muted"><b>' + esc(emp(x.emp).name) + '</b> · ' + esc(p ? p.name : '') + (r ? ' · ' + fRange(r.start, r.end) : '') + '<br>' + fLong(x.date) + ' · ' + hrs(x.mh) + (x.what ? '<br>“' + esc(x.what) + '”' : '') + '</p>' +
+    (approve && b ? '<div class="summary">' + esc(p.name) + ' now ' + hrs(b.remaining) + ', after approval ' + hrs(b.remaining + Math.round(+x.mh || 0)) + '.</div>' : '') +
+    '<div class="field"><label for="md-note">Note to ' + esc(emp(x.emp).name) + ' <span class="opt">(optional)</span></label><textarea class="sm" id="md-note" maxlength="1000"></textarea></div>',
+    approve ? 'Approve' : 'Reject', function () {
+      if (approve) {
+        if (!r || r.status !== 'approved' || r.del) return 'The request is no longer approved.';
+        if (Math.round(+x.mh || 0) + muSum(r.id, ['approved']) > mhOf(r)) return 'That is more than the request’s ' + hrs(mhOf(r)) + '.';
+      }
+      x.status = approve ? 'approved' : 'rejected'; x.by = st.me; x.at = new Date().toISOString(); x.note = $('md-note').value.trim();
+      var n = notify(approve ? 'madeup_approved' : 'madeup_rejected', x); save(); render(); refreshNav();
+      toast((approve ? 'Approved. ' + hrs(x.mh) + ' added.' : 'Rejected.') + (n ? ' ' + emp(x.emp).name + ' will get an email.' : ''));
+    }, { danger: !approve, small: true });
+}
+function adjPending() { return adjAll().filter(function (x) { var q = reqById(x.req); return x.status === 'pending' && q && q.status === 'approved' && !q.del; }).sort(function (a, b) { return a.submitted < b.submitted ? -1 : 1; }); }
+function adjSummary(x) {
+  if (x.ch) { var w_ = x.was || {}; return 'Change to <b>' + chWhen(x.nw) + '</b><div class="sub">Now ' + (w_.start ? chWhen(w_) : '') + ' · ' + esc((pol(x.pol) || {}).name || '') + '</div>' + (x.nw.reason ? '<div class="sub">' + esc(x.nw.reason) + '</div>' : ''); }
+  var r = entReq(x), p = pol(x.pol), rr = r ? fRange(r.start, r.end) : '';
+  if (x.bk) return 'Back at <b>' + fT(x.time) + '</b> on ' + fShort(x.date) + (x.status === 'approved' ? ' · ' + hrs(x.retMh) + ' returned' : '') + '<div class="sub">' + esc(p ? p.name : '') + (rr ? ' · ' + rr : '') + '</div>';
+  return '<b>' + hrs(x.mh) + '</b> worked ' + fShort(x.date) + (x.what ? '<div class="sub">' + esc(x.what) + '</div>' : '') + '<div class="sub">' + esc(p ? p.name : '') + (rr ? ' · ' + rr : '') + '</div>';
+}
+function adjPendCard(x) {
+  var p = pol(x.pol), r = entReq(x);
+  return '<div class="pend-card"><div class="pend-main"><h3>' + whoHtml(emp(x.emp)) + ' <span class="badge">' + adjLabel(x) + '</span></h3><div>' + adjSummary(x) + '</div>' +
+    '<div class="ann-meta">Submitted ' + fStamp(x.submitted) + (x.bk && r ? (function () { var c = backCalc(r, x.date, x.time); return c.ok ? ' · ' + hrs(c.ret) + ' of ' + esc(p.name) + ' come back' : ' · ' + esc(c.err); })() : '') + '</div></div>' +
+    (canDecideComp(x) ? '<div class="e-btns"><button type="button" class="primary" data-adecide="approve" data-akind="' + adjKind(x) + '" data-id="' + x.id + '">Approve</button><button type="button" class="danger" data-adecide="reject" data-akind="' + adjKind(x) + '" data-id="' + x.id + '">Reject</button></div>' : '<div class="e-btns"><span class="sub">Another admin needs to approve your own entry.</span></div>') + '</div>';
+}
+function adjAllHtml() {
+  var list = adjAll().sort(function (a, b) { return a.submitted < b.submitted ? 1 : -1; });
+  var h = '<div class="card"><div class="card-head"><h2>Back, Made Up Time &amp; Changes</h2></div><p class="muted" style="margin:0 0 8px">“I’m back” ends an approved request early, and the unused hours return once approved. Made up time adds hours back to the same policy. A change to approved time off replaces the old times once approved; until then the old times stay. All need an admin’s approval.</p>' +
+    '<div class="tbl-wrap"><table class="tbl"><thead><tr><th>Employee</th><th>Type</th><th>Details</th><th>Status</th><th>Decided</th><th></th></tr></thead><tbody>';
+  list.forEach(function (x) {
+    h += '<tr><td>' + whoHtml(emp(x.emp), 'who-sm') + '</td><td>' + adjLabel(x) + '</td><td>' + adjSummary(x) + '</td><td>' + statusBadge(x.status) + '</td><td class="sub">' + (x.status === 'pending' ? 'Submitted ' + fStamp(x.submitted) : (x.by ? esc(emp(x.by).name) + '<br>' : '') + (x.at ? fStamp(x.at) : '')) + (x.note ? '<div class="sub">Note: ' + esc(x.note) + '</div>' : '') + '</td><td class="acts">' +
+      (x.status === 'pending' && canDecideComp(x) ? '<button type="button" class="ghost sm" data-adecide="approve" data-akind="' + adjKind(x) + '" data-id="' + x.id + '">Approve</button> <button type="button" class="ghost sm" data-adecide="reject" data-akind="' + adjKind(x) + '" data-id="' + x.id + '">Reject</button>' : '') + '</td></tr>';
+  });
+  if (!list.length) h += '<tr><td colspan="6" class="sub">Nothing yet.</td></tr>';
+  return h + '</tbody></table></div></div>';
+}
+function backFieldRows(aud, x) {
+  var f = emCfg().fields[aud], rows = [], p = pol(x.pol), q = entReq(x), c = q && x.status === 'pending' ? backCalc(q, x.date, x.time) : null;
+  function add(k, label, v) { if (f.indexOf(k) >= 0 && v) rows.push([label, v]); }
+  add('name', 'Who', emp(x.emp).name);
+  if (p) rows.push(['Type', p.name]);
+  if (q) rows.push(['Request', isoRange(q) + (q.mode === 'custom' ? ' · ' + tlabel(q) : '')]);
+  rows.push(['Back at', fT(x.time) + ' on ' + x.date]);
+  if (x.status === 'approved') rows.push(['Hours returned', hrs(x.retMh)]); else if (c && c.ok) rows.push(['Hours that would return', hrs(c.ret)]);
+  add('status', 'Status', stText(x));
+  add('approverName', 'Approver', x.status === 'pending' ? '' : (x.by ? emp(x.by).name : ''));
+  add('approverNote', 'Approver note', x.note || '');
+  if (p && x.status === 'approved' && hasBal(x.emp, p)) { var b = balance(x.emp, x.pol, x.date); add('balance', p.name + ' left', hrs(b.remaining)); }
+  add('submitted', 'Submitted', ctStamp(x.submitted));
+  return rows;
+}
+function muFieldRows(aud, x) {
+  var f = emCfg().fields[aud], rows = [], p = pol(x.pol), q = entReq(x);
+  function add(k, label, v) { if (f.indexOf(k) >= 0 && v) rows.push([label, v]); }
+  add('name', 'Who', emp(x.emp).name);
+  if (p) rows.push(['Type', p.name + ' (made up time)']);
+  rows.push(['Date worked', x.date]);
+  rows.push(['Hours', hrs(x.mh)]);
+  if (q) rows.push(['Request', isoRange(q)]);
+  if (x.what) rows.push(['Note', x.what]);
+  add('status', 'Status', stText(x));
+  add('approverName', 'Approver', x.status === 'pending' ? '' : (x.by ? emp(x.by).name : ''));
+  add('approverNote', 'Approver note', x.note || '');
+  if (p && x.status === 'approved' && hasBal(x.emp, p)) { var b = balance(x.emp, x.pol, x.date); add('balance', p.name + ' left', hrs(b.remaining)); }
+  add('submitted', 'Submitted', ctStamp(x.submitted));
+  return rows;
+}
+function emFakeAdj(evt, status) {   // preview only, never saved
+  var now = Date.now(), fr = emFakeRequest('approved', 0), p = pol(fr.pol);
+  fr.start = addDays(todayStr(), 0); fr.end = addDays(todayStr(), 1);
+  var base = { id: '__sample_' + evt, emp: SAMPLE_EMP, pol: fr.pol, req: fr.id, status: status, submitted: new Date(now - 7200000).toISOString(), by: status === 'pending' ? null : (st.me || ''), at: status === 'pending' ? null : new Date(now - 600000).toISOString(), note: '', sample: true, sampleReq: fr };
+  if (/^change_/.test(evt)) { base.ch = 1; base.was = reqSnap(fr); base.nw = { start: addDays(todayStr(), 7), end: addDays(todayStr(), 8), mode: 'full', from: '', to: '', hrs: 0, reason: 'Moving my days (sample)' }; return base; }
+  if (/^back_/.test(evt)) { base.bk = 1; base.date = todayStr(); base.time = '14:30'; base.retMh = 5500; return base; }
+  base.mu = 1; base.mh = 2500; base.date = addDays(todayStr(), -1); base.what = 'Worked Saturday morning (sample)'; return base;
+}
+/* ---------- v34: staff change an approved request (needs approval again; the original stays in effect until then) ---------- */
+function chOf(id) { return (st.reqChanges || []).filter(function (x) { return x && x.id === id; })[0] || null; }
+function chEntries(rid, status) { return (st.reqChanges || []).filter(function (x) { return x && x.req === rid && (!status || x.status === status); }); }
+function canChange(r) { return !!r && r.emp === st.me && r.status === 'approved' && !r.del && r.end >= todayStr() && !chEntries(r.id, 'pending').length; }
+function chReqOf(r, nw) { var c = {}; Object.keys(r).forEach(function (k) { c[k] = r[k]; }); delete c.endT; c.start = nw.start; c.end = nw.end; c.mode = nw.mode; c.from = nw.from || ''; c.to = nw.to || ''; c.hrs = nw.hrs || 0; c.reason = nw.reason || ''; return c; }
+function chMh(emId, o) { return mhOf({ emp: emId, start: o.start, end: o.end, mode: o.mode, from: o.from || '', to: o.to || '', hrs: o.hrs || 0 }); }
+function chWhen(o) { return fRange(o.start, o.end) + (o.mode === 'custom' ? ' · ' + tlabel(o) : ''); }
+/* soft errors (a balance or length limit) are shown to the approver but do not block an approval */
+function chCheck(r, nw) {
+  var p = pol(r.pol), e = emp(r.emp);
+  if (!nw.start || !nw.end || nw.end < nw.start) return { err: 'The last day must be on or after the first day.' };
+  if (nw.mode === 'custom' && !(p && p.custom) && r.mode !== 'custom') return { err: 'Custom hours aren’t available for this type of time off.' };
+  if (!workdaysFor(r.emp, nw.start, nw.end).length) return { err: 'None of those days are on ' + e.name + '’s schedule (' + schedDaysLabel(r.emp) + ').' };
+  if (nw.mode === 'custom') {
+    if (!(nw.from && nw.to && tmin(nw.to) > tmin(nw.from))) return { err: 'The end time must be after the start time.' };
+    if (nw.hrs > schedOf(r.emp).hours) return { err: 'A custom time can’t be longer than a full working day (' + num(schedOf(r.emp).hours) + ' hours).' };
+    if (customOutsideSched(r.emp, nw.start, nw.from, nw.to)) return { err: 'Those hours are outside office hours that day (' + schedWinLabel(schedDayWin(r.emp, nw.start)) + ').' };
+  }
+  if (nw.start === r.start && nw.end === r.end && nw.mode === r.mode && (nw.mode !== 'custom' || (nw.from === r.from && nw.to === r.to)) && !r.endT && (nw.reason || '') === (r.reason || '')) return { err: 'Nothing is different from the approved request.' };
+  var clash = st.requests.filter(function (q) { return q.id !== r.id && q.emp === r.emp && (q.status === 'approved' || q.status === 'pending') && !q.del && q.start <= nw.end && q.end >= nw.start && !(q.mode === 'custom' && nw.mode === 'custom' && !(tmin(nw.from) < tmin(q.to) && tmin(nw.to) > tmin(q.from))); })[0];
+  if (clash) return { err: 'This overlaps ' + e.name + '’s ' + pol(clash.pol).name + ' (' + fRange(clash.start, clash.end) + ', ' + clash.status + ').' };
+  var cur = mhOf(r), nmh = chMh(r.emp, nw);
+  if (!(nmh > 0)) return { err: 'None of those days are on ' + e.name + '’s schedule.' };
+  var out = { ok: true, before: cur, after: nmh, rem: null, soft: '' };
+  if (p && hasBal(r.emp, p)) {
+    var b = balance(r.emp, r.pol, nw.start), same = nw.start.slice(0, 4) === r.start.slice(0, 4), left = b.remaining + (same ? cur : 0) - nmh;
+    out.rem = left; if (left < 0 && nmh > cur) out.soft = p.neg ? 'This would go over the balance by ' + hrs(-left) + '.' : 'Not enough ' + p.name + ' left for this change (short by ' + hrs(-left) + ').';
+  }
+  var mx = polMaxMh(p); if (mx && nmh > mx && nmh > cur) out.soft = (out.soft ? out.soft + ' ' : '') + p.name + ' is limited to ' + hrs(mx) + ' per request.';
+  return out;
+}
+function chRead() {
+  var mode = (document.querySelector('input[name=c-mode]:checked') || {}).value || 'full', a = $('c-start').value, from = $('c-from').value, to = $('c-to').value;
+  return { start: a, end: mode === 'custom' ? a : $('c-end').value, mode: mode, from: mode === 'custom' ? from : '', to: mode === 'custom' ? to : '', hrs: mode === 'custom' ? durHrs(from, to) : 0, reason: $('c-reason').value.trim() };
+}
+function changeDialog(id) {
+  var r = reqById(id); if (!r || !canChange(r)) return;
+  var custom = r.mode === 'custom', p = pol(r.pol);
+  modal('Change time off',
+    '<p class="muted"><b>' + esc(p ? p.name : '') + '</b> · ' + chWhen(r) + ' · ' + durPlain(r) + '<br>Your approved time stays in effect until an admin approves the change.</p>' +
+    '<div class="field"><label>Time</label><div class="seg"><label class="check"><input type="radio" name="c-mode" value="full"' + (custom ? '' : ' checked') + '> <span>Full days</span></label>' + (p && p.custom || custom ? '<label class="check"><input type="radio" name="c-mode" value="custom"' + (custom ? ' checked' : '') + '> <span>Custom hours</span></label>' : '') + '</div></div>' +
+    '<div class="form-grid"><div class="field"><label for="c-start">First day</label><input type="date" id="c-start" value="' + r.start + '"></div><div class="field" id="c-end-wrap"><label for="c-end">Last day</label><input type="date" id="c-end" value="' + r.end + '"></div></div>' +
+    '<div class="form-grid" id="c-times"' + (custom ? '' : ' hidden') + '><div class="field"><label for="c-from">Out from</label><input type="time" id="c-from" step="900" value="' + (r.from || '13:00') + '"></div><div class="field"><label for="c-to">Back at</label><input type="time" id="c-to" step="900" value="' + (r.to || '15:00') + '"></div></div>' +
+    '<div class="field"><label for="c-reason">Reason / note <span class="opt">(optional)</span></label><textarea class="sm" id="c-reason" maxlength="1000">' + esc(r.reason || '') + '</textarea></div>' +
+    '<div class="summary" id="c-sum"></div>' +
+    '<p class="muted small-note">An admin has to approve the change. If it is not approved, your original time stays. To cancel the whole request, use Cancel.</p>',
+    'Send change for approval', function () {
+      var nw = chRead(), c = chCheck(r, nw); if (!c.ok) return c.err;
+      var x = { id: uid(), ch: 1, req: r.id, emp: r.emp, pol: r.pol, was: reqSnap(r), nw: nw, status: 'pending', submitted: new Date().toISOString(), by: null, at: null, note: '' };
+      st.reqChanges = st.reqChanges || []; st.reqChanges.push(x);
+      var n = notify('change_submitted', x); save(); render(); refreshNav();
+      toast('Change sent for approval. Your approved time stays until then.' + (n ? ' Email notification on its way.' : ''));
+    }, { small: true, init: function () {
+      var upd = function () {
+        var nw = chRead(); $('c-end-wrap').hidden = nw.mode === 'custom'; $('c-times').hidden = nw.mode !== 'custom';
+        var c = chCheck(r, nw), s = $('c-sum'); s.className = 'summary' + (c.ok && !c.soft ? '' : ' warn');
+        s.textContent = c.ok ? 'Now ' + hrs(c.before) + ' · changed ' + hrs(c.after) + (c.rem != null ? ' · left after: ' + hrs(c.rem) : '') + (c.soft ? ' — ' + c.soft : '') : c.err;
+      };
+      ['c-start', 'c-end', 'c-from', 'c-to', 'c-reason'].forEach(function (i) { $(i).addEventListener('input', upd); $(i).addEventListener('change', upd); });
+      Array.prototype.forEach.call(document.getElementsByName('c-mode'), function (x) { x.addEventListener('change', upd); }); upd();
+    } });
+}
+function applyChange(r, x) {
+  var nw = x.nw, before = reqSnap(r), evB = icsReqEvents(r), now = new Date().toISOString();
+  r.start = nw.start; r.end = nw.end; r.mode = nw.mode; r.from = nw.mode === 'custom' ? nw.from : ''; r.to = nw.mode === 'custom' ? nw.to : ''; r.hrs = nw.mode === 'custom' ? nw.hrs : 0; r.reason = nw.reason || ''; delete r.endT;
+  r.edits = (Array.isArray(r.edits) ? r.edits : []).concat([{ by: st.me, at: now, before: before, chg: x.id }]).slice(-20); r.edAt = now; r.edBy = st.me;   // the approved times before the change stay in the history
+  var keep = icsReqEvents(r).map(function (e) { return e.uid; }); icsGoneAdd(evB.filter(function (e) { return keep.indexOf(e.uid) < 0; }));
+}
+function decideChange(id, kind) {
+  var x = chOf(id); if (!x || x.status !== 'pending' || !canDecideComp(x)) return;
+  var r = reqById(x.req), approve = kind === 'approve', p = pol(x.pol), c0 = r ? chCheck(r, x.nw) : { err: 'The request is gone.' };
+  modal(approve ? 'Approve change' : 'Reject change',
+    '<p class="muted"><b>' + esc(emp(x.emp).name) + '</b> · ' + esc(p ? p.name : '') + '<br>Approved now: ' + (r ? chWhen(r) + ' · ' + hrs(mhOf(r)) : '') + '<br>Change to: <b>' + chWhen(x.nw) + '</b>' + (c0.ok ? ' · ' + hrs(c0.after) : '') + '</p>' +
+    (x.nw.reason ? '<p class="muted">Reason: ' + esc(x.nw.reason) + '</p>' : '') +
+    (approve ? (c0.ok ? '<div class="summary' + (c0.soft ? ' warn' : '') + '">' + (c0.rem != null ? esc(p.name) + ' left after the change: ' + hrs(c0.rem) + '.' : 'The new times replace the old ones.') + (c0.soft ? ' ' + esc(c0.soft) : '') + '</div>' : '<div class="summary warn">' + esc(c0.err) + '</div>') : '<div class="summary">The original approved time stays.</div>') +
+    '<div class="field"><label for="ch-note">Note to ' + esc(emp(x.emp).name) + ' <span class="opt">(optional)</span></label><textarea class="sm" id="ch-note" maxlength="1000"></textarea></div>',
+    approve ? 'Approve change' : 'Reject change', function () {
+      if (approve) {
+        if (!r || r.status !== 'approved' || r.del) return 'The request is no longer approved.';
+        var c = chCheck(r, x.nw); if (!c.ok) return c.err; applyChange(r, x);
+      }
+      x.status = approve ? 'approved' : 'rejected'; x.by = st.me; x.at = new Date().toISOString(); x.note = $('ch-note').value.trim();
+      var n = notify(approve ? 'change_approved' : 'change_rejected', x); save(); render(); refreshNav();
+      toast((approve ? 'Approved. The new times replace the old ones.' : 'Rejected. The original stays.') + (n ? ' ' + emp(x.emp).name + ' will get an email.' : ''));
+    }, { danger: !approve, small: true });
+}
+function adjKind(x) { return x.bk ? 'bk' : x.ch ? 'ch' : 'mu'; }
+function adjLabel(x) { return x.bk ? 'I’m back' : x.ch ? 'Change to approved time off' : 'Made up time'; }
+function adjEntOf(k, id) { return k === 'bk' ? bkOf(id) : k === 'ch' ? chOf(id) : muOf(id); }
+function adjAll() { return (st.earlyReturns || []).concat(st.madeUp || [], st.reqChanges || []).filter(Boolean); }
+function cancelAdj(rid) { adjAll().forEach(function (x) { if (x.req === rid && x.status === 'pending') { x.status = 'cancelled'; x.at = new Date().toISOString(); } }); }   // a cancelled request takes its waiting entries with it
+function chFieldRows(aud, x) {
+  var f = emCfg().fields[aud], rows = [], p = pol(x.pol), q = entReq(x), was = x.was || (q ? reqSnap(q) : null), nw = x.nw || {};
+  function add(k, label, v) { if (f.indexOf(k) >= 0 && v) rows.push([label, v]); }
+  add('name', 'Who', emp(x.emp).name);
+  if (p) rows.push(['Type', p.name + ' (change)']);
+  if (was) rows.push(['Approved now', isoRange(was) + (was.mode === 'custom' ? ' · ' + tlabel(was) : '')]);
+  rows.push(['Change to', isoRange(nw) + (nw.mode === 'custom' ? ' · ' + tlabel(nw) : '')]);
+  if (was) rows.push(['Hours', hrs(chMh(x.emp, was)) + ' to ' + hrs(chMh(x.emp, nw))]);
+  add('reason', 'Reason', nw.reason);
+  add('status', 'Status', stText(x));
+  add('approverName', 'Approver', x.status === 'pending' ? '' : (x.by ? emp(x.by).name : ''));
+  add('approverNote', 'Approver note', x.note || '');
+  if (p && x.status === 'approved' && hasBal(x.emp, p)) { var b = balance(x.emp, x.pol, nw.start); add('balance', p.name + ' left', hrs(b.remaining)); }
+  add('submitted', 'Submitted', ctStamp(x.submitted));
+  return rows;
+}
 function ysLabel() { return MON[(+st.settings.ysM || 1) - 1] + ' ' + (+st.settings.ysD || 1); }
 function staffBalHtml() {
   var per = period(todayStr());
@@ -1762,8 +2129,8 @@ function staffBalHtml() {
       if (!hasBal(e.id, p)) { h += '<td><div class="sub">No balance</div>' + setB + '</td>'; return; }
       var b = balance(e.id, p.id);
       h += '<td><div class="bal-cell' + (b.remaining < 0 ? ' neg' : '') + '"><b>' + hrs(b.remaining) + '</b> left</div><div class="sub">' +
-        (b.mode === 'hr' ? 'HR ' + hrs(b.base) + ' on ' + fShort(b.asOf) + ' · +' + hrs(b.yearly) + '/yr' : b.hasLimit ? 'of ' + hrs(b.allow + b.adj) : 'earned ' + hrs(b.earn)) +
-        ' · used ' + hrs(b.used) + (b.pend ? ' · pending ' + hrs(b.pend) : '') + (b.epend ? ' · earned pending ' + hrs(b.epend) : '') + '</div>' + setB + '</td>';
+        (b.mode === 'hr' ? 'HR ' + hrs(b.base) + ' on ' + fShort(b.asOf) + (b.accr === 'month' ? ' · +' + mhStr(b.monthly) + ' hr/mo' : ' · +' + hrs(b.yearly) + '/yr') : b.hasLimit ? 'of ' + hrs(b.allow + b.adj) : 'earned ' + hrs(b.earn)) +
+        ' · used ' + hrs(b.used) + (b.pend ? ' · pending ' + hrs(b.pend) : '') + (b.epend ? ' · earned pending ' + hrs(b.epend) : '') + (b.mu ? ' · made up ' + hrs(b.mu) : '') + (b.mupend ? ' · made up pending ' + hrs(b.mupend) : '') + '</div>' + setB + '</td>';
     });
     h += '</tr>';
   });
@@ -1778,24 +2145,32 @@ function hrBalDialog(key) {
   var parts = String(key).split('|'), e = emp(parts[0]), p = pol(parts[1]); if (!p) return;
   var cur_ = hrEntry(e.id, p.id), T = todayStr(), per = period(T), has = hasBal(e.id, p), b = has ? balance(e.id, p.id) : null;
   var nowMh = b ? b.remaining + approvedFromMh(e.id, p.id, T, per.end) : null;   // what they have today, before approved time off that hasn't happened yet
-  var yr = cur_ ? hrYearMh(p, cur_) : polLimitMh(p);
+  var yr = cur_ ? hrYearMh(p, cur_) : polLimitMh(p), mon = !!(cur_ && cur_.accr === 'month'), monv = cur_ && cur_.monthMh != null && cur_.monthMh !== '' && isFinite(+cur_.monthMh) ? Math.round(+cur_.monthMh) : null;
   modal('Set hours · ' + e.name + ' · ' + p.name,
-    '<div class="form-grid"><div class="field"><label for="hb-now">Hours they have now</label><input type="text" inputmode="decimal" id="hb-now" value="' + (nowMh != null ? hrsIn(nowMh) : '') + '" placeholder="e.g. 7.125"></div>' +
-    '<div class="field"><label for="hb-year">Hours added each ' + esc(ysLabel()) + '</label><input type="text" inputmode="decimal" id="hb-year" value="' + (yr != null ? hrsIn(yr) : '') + '" placeholder="e.g. 80"></div></div>' +
-    '<p class="muted small-note">Type the hours exactly as HR has them (up to 3 decimals). They count from today, ' + fLong(T) + '. Approved time off from today on comes off automatically, so don’t subtract it. Pending requests are shown but not taken off; rejected or cancelled ones never count. The yearly hours are added on ' + esc(ysLabel()) + ' each year, after the policy’s carryover rule (' + esc(p.carry === 'all' ? 'all unused hours carry over' : polCarryMh(p) ? 'up to ' + hrs(polCarryMh(p)) + ' carries over' : 'unused hours expire') + '). You can change these any time.</p>' +
-    (cur_ ? '<p class="muted small-note" style="margin-top:4px">Last set by ' + esc(emp(cur_.by).name) + ' on ' + fStamp(cur_.at) + ': ' + hrs(cur_.mh) + ' as of ' + fShort(cur_.asOf) + '.</p>' : ''),
+    '<div class="field"><label for="hb-now">Hours they have now</label><input type="text" inputmode="decimal" id="hb-now" value="' + (nowMh != null ? hrsIn(nowMh) : '') + '" placeholder="e.g. 7.125" style="max-width:240px"></div>' +
+    '<div class="field"><label>How hours are added</label><div class="radio-row"><label><input type="radio" name="hb-accr" value="year"' + (mon ? '' : ' checked') + '> All on ' + esc(ysLabel()) + '</label><label><input type="radio" name="hb-accr" value="month"' + (mon ? ' checked' : '') + '> Added each month</label></div></div>' +
+    '<div class="field" id="hb-year-wrap"' + (mon ? ' hidden' : '') + ' style="max-width:240px"><label for="hb-year">Hours added each ' + esc(ysLabel()) + '</label><input type="text" inputmode="decimal" id="hb-year" value="' + (yr != null ? hrsIn(yr) : '') + '" placeholder="e.g. 80"></div>' +
+    '<div class="field" id="hb-mon-wrap"' + (mon ? '' : ' hidden') + ' style="max-width:240px"><label for="hb-mon">Hours added each month</label><input type="text" inputmode="decimal" id="hb-mon" value="' + (monv != null ? hrsIn(monv) : '') + '" placeholder="e.g. 6.667"></div>' +
+    '<p class="muted small-note">Type the hours exactly as HR has them (up to 3 decimals). They count from today, ' + fLong(T) + '. Approved time off from today on comes off automatically, so don’t subtract it. Pending requests are shown but not taken off; rejected or cancelled ones never count. <span id="hb-note-year"' + (mon ? ' hidden' : '') + '>The yearly hours are added on ' + esc(ysLabel()) + ' each year, after the policy’s carryover rule</span><span id="hb-note-mon"' + (mon ? '' : ' hidden') + '>The monthly hours are added on the 1st of each month, starting with the next 1st after today (a 1st that is today counts as already in the hours above). The policy’s carryover rule still applies at the year start</span> (' + esc(p.carry === 'all' ? 'all unused hours carry over' : polCarryMh(p) ? 'up to ' + hrs(polCarryMh(p)) + ' carries over' : 'unused hours expire') + '). You can change these any time.</p>' +
+    (cur_ ? '<p class="muted small-note" style="margin-top:4px">Last set by ' + esc(emp(cur_.by).name) + ' on ' + fStamp(cur_.at) + ': ' + hrs(cur_.mh) + ' as of ' + fShort(cur_.asOf) + (cur_.accr === 'month' ? ', +' + mhStr(hrMonthMh(cur_)) + ' hr/mo' : '') + '.</p>' : ''),
     'Save hours', function () {
-      var mh = mhParse($('hb-now').value), yv = $('hb-year').value.trim(), ymh = yv === '' ? 0 : mhParse(yv);
+      var accr = (document.querySelector('input[name=hb-accr]:checked') || {}).value === 'month' ? 'month' : 'year';
+      var mh = mhParse($('hb-now').value), yv = $('hb-year').value.trim(), ymh = yv === '' ? 0 : mhParse(yv), mv = $('hb-mon').value.trim(), mmh = mv === '' ? 0 : mhParse(mv);
       if (mh == null) return 'Enter the hours they have now, like 40 or 7.125 (up to 3 decimals).';
-      if (ymh == null || ymh < 0) return 'Enter the hours added each year (0 or more, up to 3 decimals).';
+      if (accr === 'year' && (ymh == null || ymh < 0)) return 'Enter the hours added each year (0 or more, up to 3 decimals).';
+      if (accr === 'month' && (mmh == null || mmh < 0)) return 'Enter the hours added each month, like 6.667 (0 or more, up to 3 decimals).';
+      if (ymh == null || ymh < 0) ymh = 0;
       st.hrBalances = st.hrBalances || {};
       var k = hrKey(e.id, p.id), old = st.hrBalances[k], hist = old && Array.isArray(old.hist) ? old.hist.slice(-19) : [];
-      if (old) hist.push({ mh: old.mh, asOf: old.asOf, yearMh: old.yearMh, by: old.by, at: old.at });
-      st.hrBalances[k] = { mh: mh, asOf: T, yearMh: ymh, by: st.me, at: new Date().toISOString(), hist: hist };
-      save(); render(); toast(e.name + ' · ' + p.name + ': ' + hrs(mh) + ' now, +' + hrs(ymh) + ' each ' + ysLabel() + '.');
-    }, { small: true });
+      if (old) hist.push({ mh: old.mh, asOf: old.asOf, yearMh: old.yearMh, accr: old.accr || 'year', monthMh: old.monthMh == null ? null : old.monthMh, by: old.by, at: old.at });
+      st.hrBalances[k] = { mh: mh, asOf: T, yearMh: ymh, accr: accr, monthMh: mmh, by: st.me, at: new Date().toISOString(), hist: hist };
+      save(); render(); toast(e.name + ' · ' + p.name + ': ' + hrs(mh) + ' now, ' + (accr === 'month' ? '+' + mhStr(mmh) + ' hr each month.' : '+' + hrs(ymh) + ' each ' + ysLabel() + '.'));
+    }, { small: true, init: function () {
+      var upd = function () { var m = (document.querySelector('input[name=hb-accr]:checked') || {}).value === 'month'; $('hb-year-wrap').hidden = m; $('hb-mon-wrap').hidden = !m; $('hb-note-year').hidden = m; $('hb-note-mon').hidden = !m; };
+      Array.prototype.forEach.call(document.getElementsByName('hb-accr'), function (x) { x.addEventListener('change', upd); });
+    } });
 }
-function reqSnap(r) { return { start: r.start, end: r.end, mode: r.mode, from: r.from || '', to: r.to || '', hrs: r.hrs || 0, reason: r.reason || '', status: r.status, at: r.at || null }; }
+function reqSnap(r) { return { start: r.start, end: r.end, endT: r.endT || '', mode: r.mode, from: r.from || '', to: r.to || '', hrs: r.hrs || 0, reason: r.reason || '', status: r.status, at: r.at || null }; }
 function editReqDialog(id) {
   var r = st.requests.filter(function (x) { return x.id === id; })[0]; if (!r || !isAdmin() || r.del) return;
   var custom = r.mode === 'custom', p = pol(r.pol);
@@ -1818,6 +2193,7 @@ function editReqDialog(id) {
       var nf = mode === 'custom' ? from : '', nt = mode === 'custom' ? to : '';
       if (a === r.start && b === r.end && mode === r.mode && nf === (r.from || '') && nt === (r.to || '') && reason === (r.reason || '')) return 'Nothing changed.';
       var before = reqSnap(r), evB = r.status === 'approved' ? icsReqEvents(r) : [], now = new Date().toISOString();
+      if (b !== r.end || mode !== r.mode) delete r.endT;   // v34: an early return time belongs to the old last day
       r.start = a; r.end = b; r.mode = mode; r.from = nf; r.to = nt; r.hrs = mode === 'custom' ? (tmin(to) - tmin(from)) / 60 : 0; r.reason = reason;
       r.edits = (Array.isArray(r.edits) ? r.edits : []).concat([{ by: st.me, at: now, before: before }]).slice(-20); r.edAt = now; r.edBy = st.me;
       if (evB.length) { var keep = icsReqEvents(r).map(function (x) { return x.uid; }); icsGoneAdd(evB.filter(function (x) { return keep.indexOf(x.uid) < 0; })); }   // calendars drop days that were removed
@@ -2086,6 +2462,7 @@ function emFakeComp(status) {   // v33 preview only, never saved
     submitted: new Date(now - 7200000).toISOString(), by: status === 'pending' ? null : (st.me || ''), at: status === 'pending' ? null : new Date(now - 600000).toISOString(), note: '', sample: true };
 }
 function emSampleRequest() {
+  if (/^(back|madeup|change)_/.test(emEvt)) { var aw = { submitted: 'pending', approved: 'approved', rejected: 'rejected' }[emEvt.split('_')[1]], al = /^back_/.test(emEvt) ? st.earlyReturns : /^change_/.test(emEvt) ? st.reqChanges : st.madeUp; return (al || []).filter(function (c) { return c && c.status === aw; }).slice(-1)[0] || emFakeAdj(emEvt, aw); }   // v34
   if (/^comp_/.test(emEvt)) { var cw = { comp_submitted: 'pending', comp_approved: 'approved', comp_rejected: 'rejected' }[emEvt]; return (st.compEarned || []).filter(function (c) { return c && c.status === cw; }).slice(-1)[0] || emFakeComp(cw); }
   if (emEvt === 'edited') { var ed = st.requests.filter(function (r) { return r.edAt && !r.del; }).slice(-1)[0]; if (ed) return ed; var fe = emFakeRequest('approved', 0); fe.edAt = new Date().toISOString(); fe.edBy = st.me; return fe; }
   if (emEvt === 'deleted') { var dl = st.requests.filter(function (r) { return r.del; }).slice(-1)[0]; if (dl) return dl; var fd_ = emFakeRequest('cancelled', 0); fd_.note = ''; fd_.del = { by: st.me, at: new Date().toISOString(), was: 'approved' }; return fd_; }
@@ -2107,7 +2484,7 @@ function renderEmailPreview() {
   var ctx = emCtx(emEvt, r, list);
   var to = emAud === 'req' ? emp(r.emp).name : approvers().map(function (a) { return a.name; }).join(', ');
   box.innerHTML = '<div class="em-env"><div><b>From:</b> ' + EM_FROM + '</div><div><b>To:</b> ' + esc(to) + '</div><div><b>Subject:</b> ' + esc(fillTpl(ev.subj[emAud], ctx)) + '</div>' + (ev.on && ev[emAud] ? '' : '<div class="em-off">This email is turned off for this group, so it would not be sent.</div>') + '</div>' + withBanner(emailHtml(emAud, emEvt, r, list)) +
-    '<p class="muted small-note" style="margin:6px 0 0">' + (fake ? 'Sample preview only: made-up request (Sample Staff, Vacation). Not saved and never sent. Real emails use the real request.' : 'Sample: ' + esc(emp(r.emp).name) + '’s ' + (r.cmp ? 'comp time entry' : esc(pol(r.pol).name) + ' request') + '.') + '</p>';
+    '<p class="muted small-note" style="margin:6px 0 0">' + (fake ? 'Sample preview only: made-up request (Sample Staff, Vacation). Not saved and never sent. Real emails use the real request.' : 'Sample: ' + esc(emp(r.emp).name) + '’s ' + (r.cmp ? 'comp time entry' : r.bk ? 'I’m back entry' : r.ch ? 'change to an approved request' : r.mu ? 'made up time entry' : esc(pol(r.pol).name) + ' request') + '.') + '</p>';
 }
 function polDialog(id) {
   var p = id ? pol(id) : { name: '', limit: null, approvals: 1, custom: true, accrual: 'year', carry: null, notice: 0, maxRun: null, neg: true };
@@ -2233,7 +2610,7 @@ function render() {
 function refreshNav() {
   var admin = isAdmin();
   document.querySelectorAll('[data-to-admin]').forEach(function (n) { n.hidden = !admin; });
-  var pc = st.requests.filter(function (r) { return r.status === 'pending'; }).length + (st.compEarned || []).filter(function (c) { return c && c.status === 'pending'; }).length;   // v33
+  var pc = st.requests.filter(function (r) { return r.status === 'pending'; }).length + (st.compEarned || []).filter(function (c) { return c && c.status === 'pending'; }).length + adjPending().length;   // v33, v34
   var b = $('to-nav-pending');
   if (b) { b.textContent = pc; b.hidden = !(admin && pc); }
 }
@@ -2250,7 +2627,7 @@ document.addEventListener('click', function (e) {
   if (d.newpol) { draftPol = d.newpol; mineTab = 'new'; if (cur !== 'to-mine') return go('to-mine'); return render(); }
   if (d.cancel) {
     var r = st.requests.filter(function (x) { return x.id === d.cancel; })[0];
-    return modal('Cancel this request?', '<p class="muted">' + esc(pol(r.pol).name) + ' · ' + fRange(r.start, r.end) + '</p>', 'Cancel request', function () { r.status = 'cancelled'; r.at = new Date().toISOString(); r.note = 'Cancelled by employee'; var n = notify('cancelled', r); save(); render(); refreshNav(); toast('Request cancelled.' + (n ? ' Email notification on its way.' : '')); }, { danger: true, small: true });
+    return modal('Cancel this request?', '<p class="muted">' + esc(pol(r.pol).name) + ' · ' + fRange(r.start, r.end) + '</p>', 'Cancel request', function () { r.status = 'cancelled'; r.at = new Date().toISOString(); r.note = 'Cancelled by employee'; cancelAdj(r.id); var n = notify('cancelled', r); save(); render(); refreshNav(); toast('Request cancelled.' + (n ? ' Email notification on its way.' : '')); }, { danger: true, small: true });
   }
   if (d.cal) { calMonth = d.cal === 'today' ? monthStart(todayStr()) : monthAdd(calMonth || monthStart(todayStr()), d.cal === 'next' ? 1 : -1); return rCalendar(); }
   if (t.id === 'cal-filter-btn') { calFiltersOpen = !calFiltersOpen; return rCalendar(); }
@@ -2258,6 +2635,13 @@ document.addEventListener('click', function (e) {
   if (d.apprTab) { apprTab = d.apprTab; return rApprovals(); }   // v33
   if (d.ccancel) { var cc = (st.compEarned || []).filter(function (x) { return x.id === d.ccancel && x.emp === st.me && x.status === 'pending'; })[0]; if (!cc) return;
     return modal('Cancel this comp time entry?', '<p class="muted">' + fLong(cc.date) + ' · ' + hrs(cc.mh) + '</p>', 'Cancel entry', function () { cc.status = 'cancelled'; cc.at = new Date().toISOString(); save(); render(); refreshNav(); toast('Comp time entry cancelled.'); }, { danger: true, small: true }); }
+  if (d.back) return backDialog(d.back);   // v34 (staff)
+  if (d.change) return changeDialog(d.change);
+  if (d.madeup) return madeUpDialog(d.madeup);
+  if (d.acancel) {
+    var ax = adjEntOf(d.akind, d.acancel); if (!ax || ax.emp !== st.me || ax.status !== 'pending') return;
+    return modal(d.akind === 'bk' ? 'Cancel I’m back?' : 'Cancel this made up time?', '<p class="muted">' + (d.akind === 'bk' ? 'Back at ' + fT(ax.time) : fLong(ax.date) + ' · ' + hrs(ax.mh)) + '</p>', 'Cancel it', function () { ax.status = 'cancelled'; ax.at = new Date().toISOString(); save(); render(); refreshNav(); toast('Cancelled.'); }, { danger: true, small: true });
+  }
   if (d.settab) { setTab = d.settab; return rTOSettings(); }
   if (d.addFor) return overrideDialog();
   if (d.hcPreset) { hc.preset = d.hcPreset; if (hc.preset === 'custom' && !hc.to) { hc.to = addMonthsStr(todayStr(), -3); hc.from = addMonthsStr(todayStr(), -12); } return rTOSettings(); }
@@ -2301,6 +2685,7 @@ document.addEventListener('click', function (e) {
   if (d.hrbal) return hrBalDialog(d.hrbal);
   if (d.compAdd) return compAddDialog();
   if (d.cdecide) return decideComp(d.id, d.cdecide);
+  if (d.adecide) return d.akind === 'bk' ? decideBack(d.id, d.adecide) : d.akind === 'ch' ? decideChange(d.id, d.adecide) : decideMadeUp(d.id, d.adecide);   // v34 (admin: gated above)
 });
 document.addEventListener('input', function (e) {
   if (e.target && e.target.id === 'cal-search') { calQuery = e.target.value; applyCalSearch(); }
