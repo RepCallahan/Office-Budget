@@ -1118,7 +1118,8 @@ function rCalendar() {
     var c = '<div class="mcal-days">';
     days.forEach(function (s0, idx) {
       var hol = holAt(s0), off = empId ? !worksOn(empId, s0) : isWE(s0);
-      var cls = (isWE(s0) ? (off ? 'we ' : 'we-work ') : (off ? 'off ' : '')) + (s0 === T ? 'today ' : '') + (hol && hol.closed ? 'hol-closed' : hol ? 'hol-open' : '');
+      var shadeOff = off || (empId ? schedAlways(empId) : false);   // v35: weekend shading ignores No set schedule (as before v33); hours and counts are unchanged
+      var cls = (isWE(s0) ? (shadeOff ? 'we ' : 'we-work ') : (off ? 'off ' : '')) + (s0 === T ? 'today ' : '') + (hol && hol.closed ? 'hol-closed' : hol ? 'hol-open' : '');
       if (!hol && empId && off && !isWE(s0)) { c += '<div class="mcal-day ' + cls + '" data-tip="Not scheduled\n' + esc(emp(empId).name) + ' works ' + esc(schedDaysLabel(empId)) + '"></div>'; return; }
       var icoDay = hol && !isWE(s0); // v14: icon on every weekday of a holiday/closure/PTOA range, none on weekends
       var pw = !hol && empId && !off ? schedDayWin(empId, s0) : null;   // v28: partial-hours day

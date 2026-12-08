@@ -2,7 +2,11 @@
 
 A free, private Trello Power-Up. It adds an **Office Hub** button to the board header. It opens a full-screen window where staff find office announcements first, then documents and memos (kept on Google Drive). Click **Open** to read a Google Drive file inside the app (with a Back button, a small Open in new tab link, and the Sign button if a signature is needed). Links that are not Google Drive files still open in a new tab.
 
-Version: `20261208b`
+Version: `20261208c`
+
+## New in v35: weekend shading back on the Time Off calendar
+
+Fix only. In v33 the new "No set schedule" setting made a person's weekend cells count as worked, so the calendar left them white. v35 shows the weekend shading the way it looked before v33. Nothing else changes: hours, balances, requests and data are unchanged.
 
 ## New in v34: monthly hours, I'm back, made up time, change an approved request
 
