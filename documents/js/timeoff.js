@@ -972,6 +972,16 @@ function rCalendar() {
     });
     return c + '</div>';
   }
+  // v31: vertical District Day block down the whole date column (District Days row + every staff row). Finalized = solid navy,
+  // planned (planner draft) = lighter blue with a dashed navy edge. Built into each row's track, so it lines up with the day cells.
+  function ddCols() {
+    var c = '';
+    ddSegs.forEach(function (sg) {
+      var pl = ddPlanned(sg.x), lbl = pl ? 'Planned District Day' : 'District Day';
+      c += '<div class="mcal-ddcol' + (pl ? ' planned' : '') + '" style="' + pos(sg.i0, sg.i1) + '" data-ddcol="' + sg.i0 + '-' + sg.i1 + '" data-tip="' + esc(ddTipText(sg.x)) + '"><span class="mcal-ddcol-label">' + lbl + '</span></div>';
+    });
+    return c ? '<div class="mcal-ddcols" aria-hidden="true">' + c + '</div>' : '';
+  }
   function pos(i0, i1) { return 'left:calc(' + (i0 / dim * 100) + '% + 1px);width:calc(' + ((i1 - i0 + 1) / dim * 100) + '% - 2px)'; }
   // holidays row (keeps holiday ranges)
   var segs = [];
@@ -992,8 +1002,8 @@ function rCalendar() {
   var ddSegs = [];
   days.forEach(function (s0, idx) { var x = ddAt(s0); if (!x) return; var prev = ddSegs[ddSegs.length - 1]; if (prev && prev.x.id === x.id && prev.i1 === idx - 1) prev.i1 = idx; else ddSegs.push({ x: x, i0: idx, i1: idx }); });
   if (ddSegs.length) {
-    h += '<tr class="mcal-dd-row"><td class="name"><span class="mcal-dd-label">District Days</span></td><td class="mcal-track" colspan="' + dim + '">' + dayCells(false) + '<div class="mcal-bars">';
-    ddSegs.forEach(function (sg) { var span = sg.i1 - sg.i0 + 1, nm = sg.x.name || 'District Day'; h += '<div class="mcal-bar dd" style="' + pos(sg.i0, sg.i1) + ';top:7px" data-tip="' + esc(ddTipText(sg.x)) + '"><span class="mcal-bar-label">' + esc(span <= 2 ? 'District Day' : nm) + '</span></div>'; });
+    h += '<tr class="mcal-dd-row"><td class="name"><span class="mcal-dd-label">District Days</span></td><td class="mcal-track" colspan="' + dim + '">' + dayCells(false) + ddCols() + '<div class="mcal-bars">';
+    ddSegs.forEach(function (sg) { var span = sg.i1 - sg.i0 + 1, nm = sg.x.name || 'District Day'; h += '<div class="mcal-bar dd' + (ddPlanned(sg.x) ? ' planned' : '') + '" style="' + pos(sg.i0, sg.i1) + ';top:7px" data-tip="' + esc(ddTipText(sg.x)) + '"><span class="mcal-bar-label">' + esc(span <= 2 ? 'District Day' : nm) + '</span></div>'; });
     h += '</div></td></tr>';
   }
   st.staff.forEach(function (e) {
@@ -1007,7 +1017,7 @@ function rCalendar() {
     });
     var rowH = Math.max(40, 8 + Math.max(lanes.length, 1) * 30);
     var hidden = calQuery && e.name.toLowerCase().indexOf(calQuery.toLowerCase()) < 0;
-    h += '<tr class="mcal-row" data-name="' + esc(e.name.toLowerCase()) + '" style="height:' + rowH + 'px"' + (hidden ? ' hidden' : '') + '><td class="name">' + whoHtml(e) + (schedOf(e.id).custom ? '<span class="mcal-sched">' + esc(schedDaysLabel(e.id)) + '</span>' : '') + '</td><td class="mcal-track" colspan="' + dim + '">' + dayCells(true, e.id) + '<div class="mcal-bars">';
+    h += '<tr class="mcal-row" data-name="' + esc(e.name.toLowerCase()) + '" style="height:' + rowH + 'px"' + (hidden ? ' hidden' : '') + '><td class="name">' + whoHtml(e) + (schedOf(e.id).custom ? '<span class="mcal-sched">' + esc(schedDaysLabel(e.id)) + '</span>' : '') + '</td><td class="mcal-track" colspan="' + dim + '">' + dayCells(true, e.id) + ddCols() + '<div class="mcal-bars">';
     lanes.forEach(function (lane, li) {
       lane.forEach(function (r) {
         var p = pol(r.pol), kk = polKey(p);
@@ -1020,7 +1030,7 @@ function rCalendar() {
     h += '</div></td></tr>';
   });
   h += '<tr class="mcal-empty" hidden><td colspan="' + (dim + 1) + '">No team members match “<span id="cal-q"></span>”.</td></tr>';
-  h += '</tbody></table></div>';
+  h += '</tbody></table><div class="mcal-ddlabels" aria-hidden="true"></div></div>';   // v31: one vertical label per District Day column
   h += '<div class="legend mcal-legend">' +
     '<span><span class="lg vac"></span> Vacation</span><span><span class="lg sick"></span> Sick Day</span><span><span class="lg wfh"></span> Work From Home</span><span><span class="lg comp"></span> Comp Time</span>' +
     '<span><span class="lg vac pending"></span> Pending</span><span><span class="hol-dot closed"></span> Holiday, office closed</span><span><span class="hol-dot ptoa"></span> PTOA, paid full 8-hour day</span><span><span class="hol-dot open"></span> Holiday, workday</span><span><span class="lg dd"></span> District Day</span>' +
@@ -1030,11 +1040,34 @@ function rCalendar() {
   $('sec-to-calendar').innerHTML = h;
   bindCalTips($('sec-to-calendar'));
   applyCalSearch();
+  placeDdColLabels();
+}
+/* v31: put one vertical "District Day" / "Planned District Day" label in the middle of each vertical block, measured after the
+   table is drawn (display only; nothing stored). */
+function placeDdColLabels() {
+  var sec = $('sec-to-calendar'); if (!sec) return;
+  var box = sec.querySelector('.mcal-ddlabels'); if (!box) return;
+  box.innerHTML = '';
+  var tbl = sec.querySelector('table.mcal'); if (!tbl) return;
+  var ddRow = tbl.querySelector('tr.mcal-dd-row'); if (!ddRow) return;
+  var rows = Array.prototype.filter.call(tbl.querySelectorAll('tbody tr.mcal-row'), function (r) { return !r.hidden; });
+  var last = rows.length ? rows[rows.length - 1] : ddRow;
+  var sc = box.parentElement, br = box.getBoundingClientRect(), sx = sc ? sc.scrollLeft : 0, sy = sc ? sc.scrollTop : 0, top = ddRow.getBoundingClientRect().top - br.top + sy, bot = last.getBoundingClientRect().bottom - br.top + sy;
+  var h = '';
+  ddRow.querySelectorAll('.mcal-ddcol').forEach(function (col) {
+    var cr = col.getBoundingClientRect(), pl = col.classList.contains('planned');
+    var short = bot - top < 70;   // too short for a vertical label
+    if (short && pl) return;
+    // v31b: a finalized block is ONE solid navy overlay spanning all rows, above the row/grid lines
+    h += '<div class="mcal-ddlabels-item' + (pl ? ' planned' : ' solid') + '" style="left:' + (cr.left - br.left + sx) + 'px;width:' + cr.width + 'px;top:' + top + 'px;height:' + (bot - top) + 'px">' + (short ? '' : '<span>' + (pl ? 'Planned District Day' : 'District Day') + '</span>') + '</div>';
+  });
+  box.innerHTML = h;
 }
 function applyCalSearch() {
   var q = calQuery.trim().toLowerCase(), shown = 0;
   document.querySelectorAll('#sec-to-calendar .mcal-row').forEach(function (tr) { var on = !q || tr.getAttribute('data-name').indexOf(q) >= 0; tr.hidden = !on; if (on) shown++; });
   var em = document.querySelector('#sec-to-calendar .mcal-empty'); if (em) { em.hidden = shown > 0; if ($('cal-q')) $('cal-q').textContent = calQuery; }
+  try { placeDdColLabels(); } catch (e31) {}   // v31
 }
 
 /* ---------- Outlook subscription (.ics) ---------- */
@@ -1976,11 +2009,12 @@ function plannerDdSet(list) {
   var j = JSON.stringify(clean);
   if (j === PLANNER_DD.json) return false;
   var by = {};
-  clean.forEach(function (p) { by[p.date] = { id: 'pl-' + p.date, date: p.date, end: '', name: p.title || 'District Day', note: 'From the District Day planner' + (p.fin ? '' : ' (draft)'), src: 'planner' }; });
+  clean.forEach(function (p) { by[p.date] = { id: 'pl-' + p.date, date: p.date, end: '', name: p.title || 'District Day', note: 'From the District Day planner' + (p.fin ? '' : ' (draft)'), src: 'planner', fin: p.fin }; });   // v31: keep fin (planned vs finalized)
   PLANNER_DD = { list: clean, json: j, byDate: by };
   return true;
 }
 function plannerDdAt(s) { return PLANNER_DD.byDate[s] || null; }
+function ddPlanned(x) { return !!(x && x.src === 'planner' && !x.fin); }   // v31: a planner day that is not finalized yet
 function ddTipText(x) { return ['District Day' + (x.name && x.name !== 'District Day' ? ': ' + x.name : ''), x.note || '', x.end && x.end > x.date ? fShort(x.date) + ' – ' + fShort(x.end) : ''].filter(Boolean).join('\n'); }
 function ddCardHtml() {
   var T = todayStr(), list = ddList().filter(function (x) { return x && x.date && ddEnd(x) >= addDays(T, -60); }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });

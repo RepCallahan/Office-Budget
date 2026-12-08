@@ -231,7 +231,7 @@
 .to-scope .pol-swatch.wfh { background: var(--t-wfh); }
 .to-scope .pol-swatch.comp { background: var(--t-comp); }
 /* grid */
-.to-scope .mcal-scroll { overflow-x: auto; }
+.to-scope .mcal-scroll { overflow-x: auto; position: relative; }   /* v31: anchor for the District Day column labels */
 .to-scope table.mcal { border-collapse: separate; border-spacing: 0; width: 100%; min-width: 900px; table-layout: fixed; }
 .to-scope .mcal col.mcal-namecol { width: 210px; }
 .to-scope .mcal th, .to-scope .mcal td { border-bottom: 1px solid var(--line); padding: 0; }
@@ -461,3 +461,22 @@
 
 /* v28: partial-hours day on the calendar */
 .to-scope .mcal-day.part-hrs { background-image: linear-gradient(135deg, transparent 0 50%, rgba(27,54,93,.10) 50% 100%); }
+
+/* v31: vertical District Day block down the whole date column (District Days row + all staff rows). Flat, no glow. */
+.to-scope .mcal-ddcols { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.to-scope .mcal-ddcol { position: absolute; top: -1px; bottom: -1px; box-sizing: border-box; background: #1b365d; color: #fff; display: flex; align-items: center; justify-content: center; }
+.to-scope .mcal-ddcol.planned { background: #e8eef6; color: #1b365d; border-left: 1.5px dashed #1b365d; border-right: 1.5px dashed #1b365d; }
+.to-scope tr.mcal-dd-row .mcal-ddcol.planned { border-top: 1.5px dashed #1b365d; }
+.to-scope tr.mcal-row:last-of-type .mcal-ddcol.planned { border-bottom: 1.5px dashed #1b365d; }
+.to-scope .mcal-ddcol-label { display: none; writing-mode: vertical-rl; transform: rotate(180deg); font-size: 10.5px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; line-height: 1; }
+.to-scope .mcal-ddcol.show-label .mcal-ddcol-label { display: block; }
+.to-scope .mcal-bar.dd.planned { background: #e8eef6; color: #1b365d; border: 1.5px dashed #1b365d; }
+.to-scope .mcal-ddlabels { position: absolute; inset: 0; pointer-events: none; z-index: 1; }
+.to-scope .mcal-ddlabels-item { position: absolute; display: flex; align-items: center; justify-content: center; color: #fff; }
+.to-scope .mcal-ddlabels-item.planned { color: #1b365d; }
+.to-scope .mcal-ddlabels-item span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 11px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; line-height: 1; }
+.to-scope tr.mcal-dd-row .mcal-bars { visibility: hidden; }   /* v31: the vertical block replaces the small bar in the District Days row */
+
+/* v31b: finalized District Day = one solid navy block over all rows (no row or grid lines showing through). Planned style unchanged. */
+.to-scope .mcal-ddlabels { z-index: 2; }
+.to-scope .mcal-ddlabels-item.solid { background: #1b365d; }
