@@ -1909,6 +1909,11 @@ function decideBack(id, kind) {
       toast((approve ? 'Approved. ' + hrs(c.ret) + ' returned.' : 'Rejected.') + (n ? ' ' + emp(x.emp).name + ' will get an email.' : ''));
     }, { danger: !approve, small: true });
 }
+/* ---------- v36: made up time must be in the same work week (Monday to Friday) as the time off ---------- */
+function muMonday(d) { var w = pd(d).getDay(); return addDays(d, w === 0 ? -6 : 1 - w); }
+function muWeekOk(r, d) { if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '') || !r) return false; var w = pd(d).getDay(); if (w === 0 || w === 6) return false; var m = muMonday(d); return m >= muMonday(r.start) && m <= muMonday(r.end); }
+function muWeekText(r) { var a = muMonday(r.start), b = addDays(muMonday(r.end), 4); return 'Mon ' + fShort(a) + ' – Fri ' + fShort(b); }
+function muWeekMsg(r) { return 'Made up time must be in the same work week as the time off: ' + muWeekText(r) + ' (Monday to Friday).'; }
 function madeUpDialog(id) {
   var r = reqById(id); if (!r || !canMadeUp(r)) return;
   var p = pol(r.pol), left = muCapLeft(r);
@@ -1917,18 +1922,23 @@ function madeUpDialog(id) {
     '<div class="form-grid"><div class="field"><label for="mu-hrs">Hours made up</label><input type="text" inputmode="decimal" id="mu-hrs" placeholder="e.g. 2.5"></div>' +
     '<div class="field"><label for="mu-date">Date worked</label><input type="date" id="mu-date" value="' + todayStr() + '"></div></div>' +
     '<div class="field"><label for="mu-note">Note</label><input type="text" id="mu-note" maxlength="200" placeholder="e.g. Worked Saturday morning"></div>' +
+    '<div class="summary" id="mu-week"></div>' +
     '<p class="muted small-note">An admin has to approve this. The hours go back to your ' + esc(p ? p.name : '') + '.</p>',
     'Send for approval', function () {
       var mh = mhParse($('mu-hrs').value), dt = $('mu-date').value, what = $('mu-note').value.trim();
       if (!(mh > 0) || mh > 24000) return 'Enter the hours, like 2.5 (more than 0, up to 24, up to 3 decimals).';
       if (mh > muCapLeft(r)) return 'That is more than the ' + hrs(muCapLeft(r)) + ' left on this request.';
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return 'Pick the date you worked.';
+      if (!muWeekOk(r, dt)) return muWeekMsg(r);   // v36
       if (!what) return 'Add a short note.';
       var x = { id: uid(), mu: 1, req: r.id, emp: r.emp, pol: r.pol, mh: mh, date: dt, what: what, status: 'pending', submitted: new Date().toISOString(), by: null, at: null, note: '' };
       st.madeUp = st.madeUp || []; st.madeUp.push(x);
       var n = notify('madeup_submitted', x); save(); render(); refreshNav();
       toast('Made up time sent for approval: ' + hrs(mh) + '.' + (n ? ' Email notification on its way.' : ''));
-    }, { small: true });
+    }, { small: true, init: function () {
+      var upd = function () { var d = $('mu-date').value, el = $('mu-week'), bad = !!d && !muWeekOk(r, d); el.className = 'summary' + (bad ? ' warn' : ''); el.textContent = 'Make-up dates allowed: ' + muWeekText(r) + ' (Monday to Friday).'; };
+      $('mu-date').addEventListener('input', upd); $('mu-date').addEventListener('change', upd); upd();
+    } });
 }
 function decideMadeUp(id, kind) {
   var x = muOf(id); if (!x || x.status !== 'pending' || !canDecideComp(x)) return;

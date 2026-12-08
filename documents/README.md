@@ -2,7 +2,13 @@
 
 A free, private Trello Power-Up. It adds an **Office Hub** button to the board header. It opens a full-screen window where staff find office announcements first, then documents and memos (kept on Google Drive). Click **Open** to read a Google Drive file inside the app (with a Back button, a small Open in new tab link, and the Sign button if a signature is needed). Links that are not Google Drive files still open in a new tab.
 
-Version: `20261208c`
+Version: `20261208d`
+
+## New in v36: made up time must be in the same work week
+
+In the **Made up time** window, the Date worked must be in the same work week, Monday to Friday, as the time off being made up. The window shows the allowed week, for example "Make-up dates allowed: Mon Dec 7 – Fri Dec 11 (Monday to Friday)." If a date outside that week (or a Saturday or Sunday) is picked, that line turns red. Pressing **Send for approval** with such a date is blocked with: "Made up time must be in the same work week as the time off: Mon Dec 7 – Fri Dec 11 (Monday to Friday)." If the time off runs over more than one week, any Monday to Friday from the first week through the last week is allowed.
+
+Only new made up time entries are checked. Made up time already stored is not changed, and admins can still approve or reject it as before. Approval works exactly as now: made up time is sent for approval, edits follow the same rules, and cancels need no approval. Comp time earned and I'm back are not changed. The phone app (v22) and the Budget script (Phone Addon v22) use the same rule, so an older phone cannot send an outside-week date either.
 
 ## New in v35: weekend shading back on the Time Off calendar
 
