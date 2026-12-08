@@ -480,3 +480,28 @@
 /* v31b: finalized District Day = one solid navy block over all rows (no row or grid lines showing through). Planned style unchanged. */
 .to-scope .mcal-ddlabels { z-index: 2; }
 .to-scope .mcal-ddlabels-item.solid { background: #1b365d; }
+
+/* v32: District Days row removed. Labels: one vertical line each ("PLANNED DD" / "DISTRICT DAY"), centered, top/bottom padding. */
+.to-scope .mcal-ddlabels-item { padding: 8px 0; box-sizing: border-box; overflow: hidden; }
+.to-scope .mcal-ddlabels-item .mcal-ddv { position: relative; z-index: 1; display: flex; align-items: center; justify-content: center; max-height: 100%; }
+.to-scope .mcal-ddlabels-item .mcal-ddv span { writing-mode: vertical-rl; transform: rotate(180deg); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; line-height: 1; }
+.to-scope tbody tr.mcal-row:first-child .mcal-ddcol.planned { border-top: 1.5px dashed #1b365d; }
+.to-scope .mcal-ddlabels-item.planned { background: transparent; }
+/* v32: time off on a District Day = faint background tint in that person's row cell inside the block (no box, no text).
+   The real bar is invisible but still receives hover, so its tooltip still shows. */
+/* v32b: no whole-bar hiding. The District Day column pieces above the bars (.mcal-ddcols.top) cover only the part of a bar that is
+   inside the District Day column; the rest of a multi-day bar stays normal and visible. */
+.to-scope .mcal-ddcols.top { z-index: 3; }
+.to-scope .mcal-ddcols.top .mcal-ddcol.top:not(.planned) { background: transparent; }   /* finalized: the solid navy overlay (.mcal-ddlabels-item.solid) already covers it */
+.to-scope .mcal-ddcols.top .mcal-ddcol.planned { border-top: 0; border-bottom: 0; }   /* edges stay on the lower layer, so no doubled dashed lines */
+.to-scope .mcal-ddlabels-item { z-index: 2; }   /* above the invisible time-off bar (z-index 2); the bar still gets hover because the overlay is pointer-events:none */
+.to-scope .mcal-ddtint { position: absolute; left: 0; right: 0; pointer-events: none; z-index: 0; background: rgba(27,54,93,.10); box-sizing: border-box; border-top: 1px solid rgba(27,54,93,.12); border-bottom: 1px solid rgba(27,54,93,.12); }
+.to-scope .mcal-ddtint.on-final { background: rgba(255,255,255,.16); border-top: 1px solid rgba(255,255,255,.22); border-bottom: 1px solid rgba(255,255,255,.22); }
+/* v32 (from approved v32e mockup): planned label letter spacing .04em; light text halo keeps label readable over the faint tint */
+.to-scope .mcal-ddlabels-item.planned .mcal-ddv span { letter-spacing: .04em; }
+.to-scope .mcal-ddlabels-item.solid .mcal-ddv span { text-shadow: 0 0 3px #1b365d, 0 0 3px #1b365d; }
+.to-scope .mcal-ddlabels-item.planned .mcal-ddv span { text-shadow: 0 0 3px #e8eef6, 0 0 3px #e8eef6; }
+.to-scope .mcal-ddlabels { z-index: 4; }   /* v32b: label overlay (labels + faint tints) stays above the top District Day layer (z-index 3) */
+/* v32b: multi-day bar crossing a District Day: text shown in the longest visible part outside the column */
+.to-scope .mcal-bar .mcal-bar-label.dd-src { visibility: hidden; }
+.to-scope .mcal-bar .mcal-bar-label.dd-seg { position: absolute; top: 0; bottom: 0; display: flex; align-items: center; padding: 0 6px; box-sizing: border-box; }

@@ -974,13 +974,13 @@ function rCalendar() {
   }
   // v31: vertical District Day block down the whole date column (District Days row + every staff row). Finalized = solid navy,
   // planned (planner draft) = lighter blue with a dashed navy edge. Built into each row's track, so it lines up with the day cells.
-  function ddCols() {
+  function ddCols(layer) {
     var c = '';
     ddSegs.forEach(function (sg) {
       var pl = ddPlanned(sg.x), lbl = pl ? 'Planned District Day' : 'District Day';
-      c += '<div class="mcal-ddcol' + (pl ? ' planned' : '') + '" style="' + pos(sg.i0, sg.i1) + '" data-ddcol="' + sg.i0 + '-' + sg.i1 + '" data-tip="' + esc(ddTipText(sg.x)) + '"><span class="mcal-ddcol-label">' + lbl + '</span></div>';
+      c += '<div class="mcal-ddcol' + (pl ? ' planned' : '') + (layer === 'top' ? ' top' : '') + '" style="' + pos(sg.i0, sg.i1) + '" data-ddcol="' + sg.i0 + '-' + sg.i1 + '" data-tip="' + esc(ddTipText(sg.x)) + '"><span class="mcal-ddcol-label">' + lbl + '</span></div>';
     });
-    return c ? '<div class="mcal-ddcols" aria-hidden="true">' + c + '</div>' : '';
+    return c ? '<div class="mcal-ddcols' + (layer === 'top' ? ' top' : '') + '" aria-hidden="true">' + c + '</div>' : '';
   }
   function pos(i0, i1) { return 'left:calc(' + (i0 / dim * 100) + '% + 1px);width:calc(' + ((i1 - i0 + 1) / dim * 100) + '% - 2px)'; }
   // holidays row (keeps holiday ranges)
@@ -1001,11 +1001,7 @@ function rCalendar() {
   // v20: District Days row (same bars as time off, in navy)
   var ddSegs = [];
   days.forEach(function (s0, idx) { var x = ddAt(s0); if (!x) return; var prev = ddSegs[ddSegs.length - 1]; if (prev && prev.x.id === x.id && prev.i1 === idx - 1) prev.i1 = idx; else ddSegs.push({ x: x, i0: idx, i1: idx }); });
-  if (ddSegs.length) {
-    h += '<tr class="mcal-dd-row"><td class="name"><span class="mcal-dd-label">District Days</span></td><td class="mcal-track" colspan="' + dim + '">' + dayCells(false) + ddCols() + '<div class="mcal-bars">';
-    ddSegs.forEach(function (sg) { var span = sg.i1 - sg.i0 + 1, nm = sg.x.name || 'District Day'; h += '<div class="mcal-bar dd' + (ddPlanned(sg.x) ? ' planned' : '') + '" style="' + pos(sg.i0, sg.i1) + ';top:7px" data-tip="' + esc(ddTipText(sg.x)) + '"><span class="mcal-bar-label">' + esc(span <= 2 ? 'District Day' : nm) + '</span></div>'; });
-    h += '</div></td></tr>';
-  }
+  // v32: the District Days row is removed; District Days show as the vertical block over the staff rows only
   st.staff.forEach(function (e) {
     var reqs = st.requests.filter(function (r) {
       return r.emp === e.id && (r.status === 'approved' || r.status === 'pending') && !calHidePol[r.pol] && !calHideStat[r.status] && r.start <= last && r.end >= first;
@@ -1027,7 +1023,7 @@ function rCalendar() {
         h += '<div class="mcal-bar ' + kk + ' ' + r.status + (r.start < first ? ' cont-l' : '') + (r.end > last ? ' cont-r' : '') + '" style="' + pos(i0, i1) + ';top:' + top + 'px" data-tip="' + esc(barTipText(e, r)) + '" tabindex="0"><span class="mcal-bar-label">' + esc(calLabel(r, i1 - i0 + 1)) + '</span></div>';
       });
     });
-    h += '</div></td></tr>';
+    h += ddCols('top') + '</div></td></tr>';   // v32b: second District Day layer, above the time-off bars
   });
   h += '<tr class="mcal-empty" hidden><td colspan="' + (dim + 1) + '">No team members match “<span id="cal-q"></span>”.</td></tr>';
   h += '</tbody></table><div class="mcal-ddlabels" aria-hidden="true"></div></div>';   // v31: one vertical label per District Day column
@@ -1044,24 +1040,67 @@ function rCalendar() {
 }
 /* v31: put one vertical "District Day" / "Planned District Day" label in the middle of each vertical block, measured after the
    table is drawn (display only; nothing stored). */
+/* v32: District Day blocks span the staff rows only (the District Days row is gone).
+   One vertical label per block: planned = "PLANNED DD", finalized = "DISTRICT DAY" (same font size), centered, with top/bottom padding.
+   Time off on a District Day shows as a faint background tint in that person's row cell inside the block, under the label; the real bar
+   is made invisible but still hoverable, so its tooltip still works. Display only; nothing stored. */
 function placeDdColLabels() {
   var sec = $('sec-to-calendar'); if (!sec) return;
   var box = sec.querySelector('.mcal-ddlabels'); if (!box) return;
   box.innerHTML = '';
   var tbl = sec.querySelector('table.mcal'); if (!tbl) return;
-  var ddRow = tbl.querySelector('tr.mcal-dd-row'); if (!ddRow) return;
   var rows = Array.prototype.filter.call(tbl.querySelectorAll('tbody tr.mcal-row'), function (r) { return !r.hidden; });
-  var last = rows.length ? rows[rows.length - 1] : ddRow;
-  var sc = box.parentElement, br = box.getBoundingClientRect(), sx = sc ? sc.scrollLeft : 0, sy = sc ? sc.scrollTop : 0, top = ddRow.getBoundingClientRect().top - br.top + sy, bot = last.getBoundingClientRect().bottom - br.top + sy;
-  var h = '';
-  ddRow.querySelectorAll('.mcal-ddcol').forEach(function (col) {
+  if (!rows.length) return;
+  var first = rows[0], last = rows[rows.length - 1];
+  var sc = box.parentElement, br = box.getBoundingClientRect(), sx = sc ? sc.scrollLeft : 0, sy = sc ? sc.scrollTop : 0;
+  var top = first.getBoundingClientRect().top - br.top + sy, bot = last.getBoundingClientRect().bottom - br.top + sy;
+  var h = '', faded = [];
+  Array.prototype.forEach.call(first.querySelectorAll('.mcal-ddcols:not(.top) .mcal-ddcol'), function (col) {   // v32b: lower layer only (the top layer repeats the same columns)
     var cr = col.getBoundingClientRect(), pl = col.classList.contains('planned');
-    var short = bot - top < 70;   // too short for a vertical label
-    if (short && pl) return;
-    // v31b: a finalized block is ONE solid navy overlay spanning all rows, above the row/grid lines
-    h += '<div class="mcal-ddlabels-item' + (pl ? ' planned' : ' solid') + '" style="left:' + (cr.left - br.left + sx) + 'px;width:' + cr.width + 'px;top:' + top + 'px;height:' + (bot - top) + 'px">' + (short ? '' : '<span>' + (pl ? 'Planned District Day' : 'District Day') + '</span>') + '</div>';
+    var L = cr.left - br.left + sx, R = cr.right - br.left + sx;
+    rows.forEach(function (r) {
+      Array.prototype.forEach.call(r.querySelectorAll('.mcal-bars .mcal-bar'), function (b) {
+        var q = b.getBoundingClientRect(), bl = q.left - br.left + sx, brr = q.right - br.left + sx;
+        if (brr > L + 1 && bl < R - 1) {
+          b.classList.add('dd-behind'); faded.push({ bar: b, row: r });
+          if (bl < L - 1 || brr > R + 1) b.setAttribute('data-ddseg', Math.round(L - bl) + ',' + Math.round(brr - R));   // v32b: bar runs past the column: visible widths left / right of it
+        }
+      });
+    });
+    h += '<div class="mcal-ddlabels-item' + (pl ? ' planned' : ' solid') + '" style="left:' + L + 'px;width:' + (R - L) + 'px;top:' + top + 'px;height:' + (bot - top) + 'px"><span class="mcal-ddv"><span>' + (pl ? 'Planned DD' : 'District Day') + '</span></span></div>';
   });
   box.innerHTML = h;
+  var items = Array.prototype.slice.call(box.querySelectorAll('.mcal-ddlabels-item'));
+  faded.forEach(function (f) {
+    var q = f.bar.getBoundingClientRect(), cx = (q.left + q.right) / 2, rr = f.row.getBoundingClientRect();
+    var item = items.filter(function (it) { var r = it.getBoundingClientRect(); return cx >= r.left && cx <= r.right; })[0];
+    if (!item) return;
+    var ir = item.getBoundingClientRect();
+    item.insertAdjacentHTML('afterbegin', '<i class="mcal-ddtint' + (item.classList.contains('solid') ? ' on-final' : '') + '" style="top:' + (rr.top - ir.top) + 'px;height:' + rr.height + 'px"></i>');
+  });
+  // v32b: a multi-day bar that runs past a District Day shows its text in its longest visible part outside the column (never cut by the column).
+  // Rebuilt from the original label on every pass, so repeated passes never stack copies.
+  Array.prototype.forEach.call(tbl.querySelectorAll('.mcal-bars .mcal-bar'), function (b) {
+    var lab = b.querySelector('.mcal-bar-label:not(.dd-seg)'), seg = b.querySelector('.mcal-bar-label.dd-seg');
+    if (!lab) return;
+    if (!b.hasAttribute('data-ddseg')) { if (seg) { while (seg.firstChild) lab.appendChild(seg.firstChild); seg.remove(); lab.classList.remove('dd-src'); } return; }
+    var w = b.getAttribute('data-ddseg').split(',').map(Number), lw = w[0], rw = w[1];
+    if (!seg) { seg = document.createElement('span'); seg.className = 'mcal-bar-label dd-seg'; b.appendChild(seg); }
+    while (seg.firstChild) seg.removeChild(seg.firstChild);
+    Array.prototype.forEach.call(lab.childNodes, function (n) { seg.appendChild(n.cloneNode(true)); });
+    lab.classList.add('dd-src');
+    if (lw >= rw) { seg.style.left = '0px'; seg.style.width = Math.max(0, lw) + 'px'; seg.style.right = ''; }
+    else { seg.style.left = ''; seg.style.right = '0px'; seg.style.width = Math.max(0, rw) + 'px'; }
+    // if the full text does not fit in that part, use the short initial (e.g. "V."), the same short form the calendar uses for 1-2 day bars
+    var full = seg.textContent;
+    if (seg.scrollWidth > seg.clientWidth && /^\S/.test(full)) seg.textContent = full.charAt(0).toUpperCase() + '.';
+  });
+  // same font size for both labels; shrink only if the text would not fit with 8px padding top and bottom (and inside the column width)
+  Array.prototype.forEach.call(box.querySelectorAll('.mcal-ddv'), function (v) {
+    var pr = v.parentElement.getBoundingClientRect(), avail = pr.height - 16, availW = pr.width - 6, fs = 10;
+    v.style.fontSize = fs + 'px';
+    while (fs > 6 && (v.getBoundingClientRect().height > avail || v.getBoundingClientRect().width > availW)) { fs -= 0.5; v.style.fontSize = fs + 'px'; }
+  });
 }
 function applyCalSearch() {
   var q = calQuery.trim().toLowerCase(), shown = 0;
