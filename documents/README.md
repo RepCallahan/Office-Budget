@@ -2,7 +2,7 @@
 
 A free, private Trello Power-Up. It adds an **Office Hub** button to the board header. It opens a full-screen window where staff find office announcements first, then documents and memos (kept on Google Drive). Click **Open** to read a Google Drive file inside the app (with a Back button, a small Open in new tab link, and the Sign button if a signature is needed). Links that are not Google Drive files still open in a new tab.
 
-Version: `20261208d`
+Version: `20261208f`
 
 ## New in v36: made up time must be in the same work week
 

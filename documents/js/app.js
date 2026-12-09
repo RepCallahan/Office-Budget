@@ -2201,16 +2201,26 @@ function v5RenderOffice() {
   var on = V5.ok && isAdmin() && V5.st.admin; card.hidden = !on; if (!on || V5.officeDirty) return;
   var c = V5.st.cfg || {};
   $('pd5-qh').checked = c.qh !== false; $('pd5-qf').value = c.qf || '21:00'; $('pd5-qt').value = c.qt || '07:00'; $('pd5-days').value = c.staffDays || 30;
+  if ($('pd5-admin-days')) {   // v37b: admin unlock days (0 = Every time, the default)
+    var ad = Math.round(Number(c.adminDays)) || 0; ad = ad >= 1 && ad <= 90 ? ad : 0;
+    $('pd5-admin-every').checked = !ad; $('pd5-admin-days').value = String(ad || 1); $('pd5-admin-days-wrap').hidden = !ad;
+  }
 }
 (function bindV5Office() {
   if (!$('pd5-save')) return;
-  ['pd5-qh', 'pd5-qf', 'pd5-qt', 'pd5-days'].forEach(function (id) { $(id).addEventListener('change', function () { V5.officeDirty = true; }); });
+  if ($('pd5-admin-every')) $('pd5-admin-every').addEventListener('change', function () { $('pd5-admin-days-wrap').hidden = $('pd5-admin-every').checked; });   // v37b
+  ['pd5-qh', 'pd5-qf', 'pd5-qt', 'pd5-days', 'pd5-admin-days', 'pd5-admin-every'].forEach(function (id) { if ($(id)) $(id).addEventListener('change', function () { V5.officeDirty = true; }); });
   $('pd5-save').addEventListener('click', function () {
     var days = Math.round(Number($('pd5-days').value));
     if (!(days >= 1 && days <= 90)) { text($('pd5-error'), 'Choose between 1 and 90 days.'); return; }
+    var adminDays = 0;   // v37b
+    if ($('pd5-admin-days') && !$('pd5-admin-every').checked) {
+      adminDays = Math.round(Number($('pd5-admin-days').value));
+      if (!(adminDays >= 1 && adminDays <= 90)) { text($('pd5-error'), 'Choose between 1 and 90 days for admins, or tick Every time.'); return; }
+    }
     text($('pd5-error'), '');
     var b = $('pd5-save'); if (isBusy(b)) return;
-    withDots(b, hv5('cfg.set', { cfg: { qh: $('pd5-qh').checked, qf: $('pd5-qf').value || '21:00', qt: $('pd5-qt').value || '07:00', staffDays: days } }).then(function (r) {
+    withDots(b, hv5('cfg.set', { cfg: { qh: $('pd5-qh').checked, qf: $('pd5-qf').value || '21:00', qt: $('pd5-qt').value || '07:00', staffDays: days, adminDays: adminDays } }).then(function (r) {   // v37b: + adminDays
       if (!r || !r.ok) { text($('pd5-error'), 'Could not save. Try again.'); return; }
       V5.officeDirty = false; if (V5.st) V5.st.cfg = r.cfg; toast('Saved');
     }));

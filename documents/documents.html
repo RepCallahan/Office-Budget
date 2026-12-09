@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Office Hub</title>
-    <link rel="stylesheet" href="./css/app.css?v=20261208d">
-    <link rel="stylesheet" href="./css/timeoff.css?v=20261208d">
+    <link rel="stylesheet" href="./css/app.css?v=20261208f">
+    <link rel="stylesheet" href="./css/timeoff.css?v=20261208f">
     <style>
       /* Loading screen: inline so it paints before any script or stylesheet loads. */
       #app-loader { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg, #f4f6f9); transition: opacity .35s ease; font-family: ui-sans-serif, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; }
@@ -22,13 +22,13 @@
   </head>
   <body>
     <div id="app-loader" role="status" aria-live="polite">
-      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261208d" width="88" height="88" alt=""></div>
+      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261208f" width="88" height="88" alt=""></div>
       <p class="loader-text">Loading Office Hub…</p>
     </div>
     <div id="app">
       <aside class="sidebar" aria-label="Sections">
         <div class="sidebar-brand">
-          <img class="sidebar-logo" src="./img/wi-seal.png?v=20261208d" width="192" height="200" alt="Wisconsin state seal">
+          <img class="sidebar-logo" src="./img/wi-seal.png?v=20261208f" width="192" height="200" alt="Wisconsin state seal">
           <span class="sidebar-title">Rep. Callahan<span class="sidebar-break"></span> Office Hub</span>
         </div>
         <nav class="sidebar-nav">
@@ -176,6 +176,14 @@
               <label for="pd5-days">Staff phones stay unlocked for</label>
               <div class="pp-times"><input id="pd5-days" type="number" min="1" max="90" step="1" aria-label="Days"> <span class="muted">days</span></div>
               <p class="muted small-note">After that, staff unlock with Face ID or their PIN. Admins always unlock with Face ID or their PIN each time they open the app.</p>
+            </div>
+            <div class="pp-quiet">
+              <label for="pd5-admin-days">Admin phones stay unlocked for</label>
+              <div class="pp-times">
+                <label class="check" style="margin:0"><input type="checkbox" id="pd5-admin-every" checked> <span>Every time</span></label>
+                <span id="pd5-admin-days-wrap" hidden><input id="pd5-admin-days" type="number" min="1" max="90" step="1" value="1" aria-label="Days"> <span class="muted">days</span></span>
+              </div>
+              <p class="muted small-note">Every time (as now): admins unlock with Face ID or their PIN each time they open the app. To change it, untick Every time and choose 1 to 90 days, like the staff setting above. After that, admins unlock with Face ID or their PIN. The staff setting stays the same.</p>
             </div>
             <div class="pp-actions"><button type="button" class="primary" id="pd5-save">Save</button></div>
             <div class="error" id="pd5-error" role="alert"></div>
@@ -433,9 +441,9 @@
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-    <script src="./js/cloud.js?v=20261208d"></script>
-    <script src="./js/docs.js?v=20261208d"></script>
-    <script src="./js/timeoff.js?v=20261208d"></script>
-    <script src="./js/app.js?v=20261208d"></script>
+    <script src="./js/cloud.js?v=20261208f"></script>
+    <script src="./js/docs.js?v=20261208f"></script>
+    <script src="./js/timeoff.js?v=20261208f"></script>
+    <script src="./js/app.js?v=20261208f"></script>
   </body>
 </html>

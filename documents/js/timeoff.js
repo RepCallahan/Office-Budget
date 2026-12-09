@@ -913,6 +913,7 @@ function availability(day) {
     var h = holAt(day);
     if (!worksOn(e.id, day)) return { e: e, cls: 'out', txt: isWE(day) ? 'Weekend' : 'Not scheduled', sub: isWE(day) ? '' : 'Works ' + schedDaysLabel(e.id) };
     if (h && h.closed && !schedAlways(e.id)) return { e: e, cls: 'out', txt: h.name };   // v33: always available is not off on closed days
+    if (ddStaffOn(day).some(function (p) { return p.id === e.id; })) return { e: e, cls: 'out', txt: 'Out: District Day', sub: 'Along on the District Day' };   // v37: checked in the planner (display only)
     var rs = st.requests.filter(function (r) { return r.emp === e.id && r.status === 'approved' && r.start <= day && r.end >= day; });
     if (!rs.length) return { e: e, cls: 'in', txt: 'In the office' };
     var r = rs[0], p = pol(r.pol);
@@ -1467,7 +1468,22 @@ function covOverlaps(r, X) {   // other people's pending or approved requests th
 }
 /* ---------- end of Coverage v1 block ---------- */
 /* ---------- v26: coverage view for administrators (uses the Coverage v1 block above) ---------- */
+function covDdReqs() {   // v37: people checked for a planner District Day count as out of the office that day (display only; nothing is saved)
+  var out = [];
+  (PLANNER_DD.list || []).forEach(function (p) { (p.staff || []).forEach(function (s) { out.push({ id: 'dd37-' + p.date + '-' + s.id, emp: s.id, pol: DD37_POL, start: p.date, end: p.date, mode: 'full', status: 'approved' }); }); });
+  return out;
+}
+var DD37_POL = '__district_day';
 function covX() {
+  var X = covX36();
+  X.reqs = X.reqs.concat(covDdReqs());
+  var w = X.isWfh, n = X.polName, a = X.isAdminPol;
+  X.isWfh = function (id) { return id === DD37_POL ? false : w(id); };
+  X.polName = function (id) { return id === DD37_POL ? 'District Day' : n(id); };
+  X.isAdminPol = function (id) { return id === DD37_POL ? false : a(id); };
+  return X;
+}
+function covX36() {
   return { reqs: st.requests || [], staff: (st.staff || []).filter(function (e) { return !isOwner(e); }).map(function (e) { return e.id; }),
     worksOn: worksOn, isClosed: isClosedHol, startOf: function (id) { return String(((st.schedules || {})[id] || {}).start || ''); },
     min: covMinOf((st.settings || {}).minStaff), addDays: addDays, isWfh: function (id) { return polKey(pol(id)) === 'wfh'; },
@@ -2801,17 +2817,21 @@ function ddAt(s) { var f = null; ddList().forEach(function (x) { if (!f && x && 
 var PLANNER_DD = { list: [], json: '[]', byDate: {} };
 function plannerDdSet(list) {
   var clean = (Array.isArray(list) ? list : []).filter(function (p) { return p && /^\d{4}-\d{2}-\d{2}$/.test(String(p.date || '')); })
-    .map(function (p) { return { date: String(p.date), title: String(p.title || '').slice(0, 80), fin: p.fin ? 1 : 0 }; });
+    .map(function (p) { return { date: String(p.date), title: String(p.title || '').slice(0, 80), fin: p.fin ? 1 : 0, staff: ddStaffOf(p.staff) }; });   // v37: + staff (Who's coming)
   var j = JSON.stringify(clean);
   if (j === PLANNER_DD.json) return false;
   var by = {};
-  clean.forEach(function (p) { by[p.date] = { id: 'pl-' + p.date, date: p.date, end: '', name: p.title || 'District Day', note: 'From the District Day planner' + (p.fin ? '' : ' (draft)'), src: 'planner', fin: p.fin }; });   // v31: keep fin (planned vs finalized)
+  clean.forEach(function (p) { by[p.date] = { id: 'pl-' + p.date, date: p.date, end: '', name: p.title || 'District Day', note: 'From the District Day planner' + (p.fin ? '' : ' (draft)'), src: 'planner', fin: p.fin, staff: p.staff }; });   // v31: keep fin (planned vs finalized); v37: + staff
   PLANNER_DD = { list: clean, json: j, byDate: by };
   return true;
 }
 function plannerDdAt(s) { return PLANNER_DD.byDate[s] || null; }
 function ddPlanned(x) { return !!(x && x.src === 'planner' && !x.fin); }   // v31: a planner day that is not finalized yet
-function ddTipText(x) { return ['District Day' + (x.name && x.name !== 'District Day' ? ': ' + x.name : ''), x.note || '', x.end && x.end > x.date ? fShort(x.date) + ' – ' + fShort(x.end) : ''].filter(Boolean).join('\n'); }
+/* v37: people checked in the planner's "Who's coming" ([{id, name}]); display only, never saved */
+function ddStaffOf(v) { return (Array.isArray(v) ? v : []).filter(function (p) { return p && p.id; }).map(function (p) { return { id: String(p.id), name: String(p.name || '').slice(0, 80) }; }).slice(0, 20); }
+function ddStaffOn(s) { var p = plannerDdAt(s); return p && p.staff ? p.staff : []; }
+function ddWith(x) { var l = (x && x.staff) || (x && x.date ? ddStaffOn(x.date) : []); var n = l.map(function (p) { return p.name || emp(p.id).name; }).filter(Boolean); return n.length ? 'With: ' + n.join(', ') : ''; }
+function ddTipText(x) { return ['District Day' + (x.name && x.name !== 'District Day' ? ': ' + x.name : ''), ddWith(x), x.note || '', x.end && x.end > x.date ? fShort(x.date) + ' – ' + fShort(x.end) : ''].filter(Boolean).join('\n'); }
 function ddCardHtml() {
   var T = todayStr(), list = ddList().filter(function (x) { return x && x.date && ddEnd(x) >= addDays(T, -60); }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
   var h = '<div class="card"><div class="card-head"><h2>District Days</h2><button type="button" class="primary" id="dd-add">+ Add District Day</button></div>' +
