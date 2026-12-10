@@ -27,6 +27,52 @@
   }
   function isScriptUrl(u) { return URL_RE.test(cleanUrl(u)); }
 
+  /* v38 CFRoute: once the office's answers carry "route" (reads/live), Hub and time off requests to the office's own
+     Google link go to the Office Hub's Cloudflare link instead (reads only, or everything). No note (today) = exactly as
+     before. Other apps and other links are never redirected. If Cloudflare cannot be reached, the request is sent once to
+     the Google link if it only reads (a save is never sent twice). The link and key saved on the board are not changed. */
+  var CF_URL = 'https://office-hub-api.calvin-callahan.workers.dev';
+  var GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbxSthFvNWw1clV3AuNNsz5hanqLs92ramgXwQsG9tfKDBylUPdqLhPX2wz-TiEJ0hmWbw/exec';
+  var CF_RE = /^https:\/\/office-hub-api\.[a-z0-9-]+\.workers\.dev$/;
+  var ROUTE_KEY = 'officeHubRoute';
+  function route() {
+    try { var r = JSON.parse((root.localStorage && root.localStorage.getItem(ROUTE_KEY)) || 'null'); return r && (r.m === 'live' || r.m === 'reads') ? r.m : ''; } catch (e) { return ''; }
+  }
+  function noteRoute(data) {
+    if (!data || !data.route || typeof data.route.m !== 'string') return;
+    try {
+      if (!root.localStorage) return;
+      if (data.route.m === 'live' || data.route.m === 'reads') root.localStorage.setItem(ROUTE_KEY, JSON.stringify({ m: data.route.m, at: Date.now() }));
+      else root.localStorage.removeItem(ROUTE_KEY);
+    } catch (e) {}
+  }
+  function isReadPayload(p, kind) {
+    p = p || {};
+    if (kind === 'data') return p.a === 'get' || p.a === 'ping';
+    if (p.a === 'hub.v5') { var op = String(p.op || 'state'); return op === 'state' || op === 'stamp' || op === 'boot'; }
+    if (p.a === 'hub.prefs') return String(p.op || 'get') === 'get';
+    return false;
+  }
+  function urlFor(u, payload, kind) {
+    u = cleanUrl(u);
+    var m = route();
+    if (!m || u !== GOOGLE_URL || !CF_RE.test(CF_URL)) return u;
+    if (kind === 'data' && !(payload && (payload.app === 'hub' || payload.app === 'timeoff'))) return u;
+    if (m === 'live' || isReadPayload(payload, kind)) return CF_URL;
+    return u;
+  }
+  // fetch() for the Hub's own phone-add-on requests (same Response back; the route note is read from a copy)
+  function fetchFor(u, payload, init) {
+    var target = urlFor(u, payload, 'phone'), base = cleanUrl(u);
+    return root.fetch(target, init).then(function (res) {
+      try { res.clone().text().then(function (t) { try { noteRoute(JSON.parse(t)); } catch (e) {} }, function () {}); } catch (e) {}
+      return res;
+    }, function (e) {
+      if (target === base || (e && e.name === 'AbortError') || !isReadPayload(payload, 'phone')) throw e;
+      return root.fetch(base, init);
+    });
+  }
+
   function makeErr(code, extra) {
     var err = new Error(code);
     err.code = code;
@@ -74,8 +120,12 @@
       init.signal = ctrl.signal;
       timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, opts.timeout || TIMEOUT_MS);
     }
+    var base = cleanUrl(url), target = opts.fetch ? base : urlFor(base, payload, 'data');   // v38
     return Promise.resolve().then(function () {
-      return fetchImpl(cleanUrl(url), init);
+      return fetchImpl(target, init).then(null, function (e) {
+        if (target === base || (e && e.name === 'AbortError') || !isReadPayload(payload, 'data')) throw e;
+        return fetchImpl(base, init);   // v38: Cloudflare not reachable -> the Google link, once (reads only: never a double save)
+      });
     }).then(function (res) {
       return res.text();
     }, function () {
@@ -85,6 +135,7 @@
       var data;
       try { data = JSON.parse(txt); } catch (e) { throw makeErr('NOT_UPDATED'); }
       if (!data || typeof data !== 'object') throw makeErr('NOT_UPDATED');
+      noteRoute(data);   // v38
       if (!data.ok) throw makeErr(String(data.code || 'ERROR'), { rev: data.rev });
       return data;
     }, function (err) {
@@ -249,7 +300,8 @@
     request: request, ping: ping, claim: claim, get: get, put: put, commit: commit, clear: clear,
     parseConfig: parseConfig, isOn: isOn, getConfig: getConfig, setConfig: setConfig,
     getWithClaim: getWithClaim, connect: connect, changeUrl: changeUrl, errorMessage: errorMessage,
-    rememberUrl: rememberUrl, rememberedUrl: rememberedUrl
+    rememberUrl: rememberUrl, rememberedUrl: rememberedUrl,
+    urlFor: urlFor, fetchFor: fetchFor, route: route, noteRoute: noteRoute   // v38
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.OfficeCloud;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

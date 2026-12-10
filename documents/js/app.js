@@ -518,8 +518,9 @@ function ppCall(payload) {
     if (!cfg || !OfficeCloud.isOn(cfg) || !cfg.u || !cfg.s) return null;
     payload.a = 'hub.prefs'; payload.key = cfg.s; payload.actorId = me.id;
     // The "OFFICEPHONE1:" start means the script treats this as a phone-add-on request only; without the add-on it is ignored.
-    return fetch(cfg.u, { method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: 'OFFICEPHONE1:' + JSON.stringify(payload) })
+    return (OfficeCloud.fetchFor ? OfficeCloud.fetchFor(cfg.u, payload, { method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: 'OFFICEPHONE1:' + JSON.stringify(payload) }) : fetch(cfg.u, { method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: 'OFFICEPHONE1:' + JSON.stringify(payload) }))   // v38
       .then(function (r) { return r.text(); }).then(function (txt) { try { return JSON.parse(txt); } catch (e) { return null; } }).catch(function () { return null; });
   }).catch(function () { return null; });
 }
@@ -1744,7 +1745,7 @@ function bootFetch(cfg, who, keep) {
   var opts = { method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: 'OFFICEPHONE1:' + JSON.stringify(payload) };
   if (ctl) opts.signal = ctl.signal;
-  return fetch(cfg.u, opts).then(function (r) { return r.text(); })
+  return (OfficeCloud.fetchFor ? OfficeCloud.fetchFor(cfg.u, payload, opts) : fetch(cfg.u, opts)).then(function (r) { return r.text(); })   // v38
     .then(function (txt) { try { return JSON.parse(txt); } catch (e) { return null; } })
     .catch(function () { return null; })
     .then(function (b) { if (timer) clearTimeout(timer); return b; });
@@ -1846,8 +1847,9 @@ function hv5(op, extra) {
     if (!cfg || !OfficeCloud.isOn(cfg) || !cfg.u || !cfg.s) return null;
     var payload = { a: 'hub.v5', op: op, key: cfg.s, actorId: me.id };
     Object.keys(extra || {}).forEach(function (k) { payload[k] = extra[k]; });
-    return fetch(cfg.u, { method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: 'OFFICEPHONE1:' + JSON.stringify(payload) })
+    return (OfficeCloud.fetchFor ? OfficeCloud.fetchFor(cfg.u, payload, { method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: 'OFFICEPHONE1:' + JSON.stringify(payload) }) : fetch(cfg.u, { method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', redirect: 'follow',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: 'OFFICEPHONE1:' + JSON.stringify(payload) }))   // v38
       .then(function (r) { return r.text(); }).then(function (txt) { try { return JSON.parse(txt); } catch (e) { return null; } }).catch(function () { return null; });
   }).catch(function () { return null; });
 }
