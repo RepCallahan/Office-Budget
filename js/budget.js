@@ -61,7 +61,7 @@
 
   // Bump this when uploading a new copy to GitHub Pages so Trello and the
   // browser fetch fresh HTML, JS, CSS, and icons instead of a cached copy.
-  var ASSET_VERSION = '20261212d';   // 20261212d Expenses by category lists each expense (was 20261212c)
+  var ASSET_VERSION = '20261212e';   // 20261212e Expenses by category moved under Expenses (was 20261212d)
 
   function publicBaseUrl() {
     var path = window.location.pathname || '/';
