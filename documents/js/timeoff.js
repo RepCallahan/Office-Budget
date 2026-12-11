@@ -902,7 +902,7 @@ function notify(kind, r, list) {
   var c = emCfg(), ev = c.events[kind];
   if (!ev || !ev.on || !r) return null;
   if (!(ev.req || ev.app)) return null;
-  if (kind === 'reminder' || kind === 'digest' || kind === 'upcoming') return null; // scheduled: the Apps Script's daily run sends these
+  if (kind === 'reminder' || kind === 'digest' || kind === 'upcoming') return null; // scheduled: the office server's daily run sends these
   SYNC.queue.push({ kind: kind, id: r.id });
   return 'email';
 }

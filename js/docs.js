@@ -29,7 +29,7 @@
   var LIMIT = 4096;          // Trello's per-scope cap
   var CAP = 3900;            // what we allow ourselves (leaves headroom for Trello's wrapper)
   var WARN_RATIO = 0.8;
-  var ASSET_VERSION = '20261128f';
+  var ASSET_VERSION = '20261212j';
   var MAX = { title: 80, url: 300, desc: 140, name: 60, message: 400 };
   var MAX_FULL_ANNOUNCEMENTS = 12; // newest + all still-active keep a full message body
   var TRIMMED_MESSAGE = 80;        // older ended announcements are shortened to this
@@ -652,7 +652,7 @@
   }
   function storageLineText(cap) {
     if (cap && cap.google) {
-      return 'Documents, signatures, and announcements are stored in Google (in the Office Budget Email script). Storage used: ' + cap.percent + '% (' + cap.used.toLocaleString() + ' of ' + cap.limit.toLocaleString() + ' characters).';
+      return 'Documents, signatures, and announcements are stored on the office server. Storage used: ' + cap.percent + '% (' + cap.used.toLocaleString() + ' of ' + cap.limit.toLocaleString() + ' characters).';
     }
     return (cap && cap.percent) + '% of storage used (' + (cap && cap.used && cap.used.toLocaleString()) + ' of ' + (cap && cap.limit && cap.limit.toLocaleString()) + ' characters).';
   }
@@ -694,7 +694,7 @@
   function save(t, state, records, admin, opts) {
     if (state && state.google) {
       var Cloud = cloudLib();
-      if (!Cloud) return errorWith('NETWORK', 'Google storage is not available.');
+      if (!Cloud) return errorWith('NETWORK', 'Office storage is not available.');
       admin = admin === undefined ? state.admin : admin;
       var body = cloudBody(records, admin);
       if (body.length > CLOUD_LIMIT) {
