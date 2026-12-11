@@ -2,7 +2,7 @@
 
 A free, private Trello Power-Up. It adds an **Office Hub** button to the board header. It opens a full-screen window where staff find office announcements first, then documents and memos (kept on Google Drive). Click **Open** to read a Google Drive file inside the app (with a Back button, a small Open in new tab link, and the Sign button if a signature is needed). Links that are not Google Drive files still open in a new tab.
 
-Version: `20261211a`
+Version: `20261212b`
 
 ## New in v36: made up time must be in the same work week
 
@@ -64,7 +64,7 @@ Everything below needs the **Phone Addon v5** in the Office Budget email script.
 - **Require acknowledgment.** Staff see an **I’ve read this** button (popup and card). Their name, time and the announcement version are saved. Changing the title or words asks everyone again. Daily 9 AM reminder (3 at most) to people who have not confirmed, plus a **Send reminder** button.
 - **Read receipts.** Administrators see "Opened by X of Y · Confirmed X of Y" on each card, and **Details and report** shows every person with opened and confirmed times. **Download PDF** makes a report for HR.
 - **Pin.** One announcement can be pinned to the top (Pin / Unpin). Pinning a new one unpins the old one.
-- **Signature required documents** use a drawn signature pad (mouse or trackpad) with Clear and Submit. The signature is placed on the document's signature line (or at the end if there is none) and saved as a locked PDF in the Drive folder "Office Hub Signed Records (locked)". Staff see **View my signed copy** (their own only). Administrators see **Signed records**. A person signs again only when the document changes.
+- **Signature required documents** use a drawn signature pad (mouse or trackpad) with Clear and Submit. The signature is placed on the document's signature line (or at the end if there is none) and saved as a locked PDF in the Drive folder "Office Hub Signed Records (locked)" (when signing runs on Cloudflare, a signed record page with the signature picture, name, date and time is kept by the office instead; no PDF is made). Staff see **View my signed copy** (their own only). Administrators see **Signed records**. A person signs again only when the document changes.
 - **District Days** (Time Off Settings > Time Off tab): add a District Day like a custom holiday (name, date or range, note). It shows as a navy row on the Time Off calendar for everyone, and on the phone app's Today and District Day tabs. It is not a day off.
 - **Settings > Phone notifications for the office (administrators):** office quiet hours (default on, 9 PM to 7 AM: only Urgent comes through, the rest arrives in the morning), how many days staff phones stay unlocked (default 30), and a new **Reminders** alert (time off tomorrow, please-read reminders).
 
