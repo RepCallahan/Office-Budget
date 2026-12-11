@@ -1262,7 +1262,7 @@
       var status = 'ok';
       if (planned <= 0) status = 'none';
       else if (spent > planned) status = 'over';
-      else if (usedPct >= 90) status = 'warn';
+      else if (usedPct >= 96) status = 'warn';
       var groupIndex = cat.group != null && isFinite(cat.group) ? Number(cat.group) : -1;
       var groupName = groupIndex >= 0 && budget && budget.g && budget.g[groupIndex] ? budget.g[groupIndex] : '';
       return {

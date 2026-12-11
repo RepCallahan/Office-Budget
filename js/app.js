@@ -308,7 +308,7 @@ function renderSummary(budget) {
   if (leftMetric) leftMetric.className = 'metric' + (over ? ' is-over' : '');
   if (remainMetric) remainMetric.className = 'metric' + (over ? ' is-over' : '');
   var bar = document.getElementById('hero-bar');
-  var nearLimit = over || usedPct >= 90;
+  var nearLimit = over || usedPct >= 96;
   bar.className = 'used-bar' + (nearLimit ? (over ? ' is-over' : ' is-warn') : '');
   bar.style.width = Math.max(0, Math.min(100, over ? 100 : usedPct)) + '%';
   var usedLabel = document.getElementById('hero-used');
@@ -422,7 +422,7 @@ function ppDirtyCount() {
 function ppStatus(c) {
   if (c.planned <= 0) return c.spent > 0 ? 'unplanned' : 'none';
   var p = c.spent / c.planned;
-  return p > 1 ? 'over' : (p >= 0.9 ? 'warn' : 'ok');
+  return p > 1 ? 'over' : (Math.round(p * 100) >= 96 ? 'warn' : 'ok');
 }
 function ppShow(c) {
   var s = ppStatus(c);
@@ -1267,7 +1267,7 @@ function renderOverview(budget) {
   }
   if (near.length) {
     items.push({ dot: 'red', title: near.length + (near.length === 1 ? ' category is' : ' categories are') + ' nearly used',
-      sub: '90% or more of the planned amount is spent', link: 'See in Budget', fn: function () { ovGoBudget('near'); } });
+      sub: '96% or more of the planned amount is spent', link: 'See in Budget', fn: function () { ovGoBudget('near'); } });
   }
   if (track.unplannedSpent > 0) {
     items.push({ dot: 'blue', title: money(track.unplannedSpent) + ' is not on a planned category',
@@ -1321,7 +1321,7 @@ function renderOverview(budget) {
     order.forEach(function (k) {
       var g = by[k];
       var pct = g.p > 0 ? Math.round(g.s / g.p * 100) : (g.s > 0 ? 100 : 0);
-      var cls = g.s > g.p ? 'over' : (pct >= 90 ? 'warn' : '');
+      var cls = g.s > g.p ? 'over' : (pct >= 96 ? 'warn' : '');
       var row = el('div', { className: 'gl-row', role: 'button', tabindex: '0' }, [
         el('div', null, [el('div', { className: 'gl-n', text: g.name }), el('div', { className: 'gl-s', text: pct + '% used' })]),
         ovBar(pct, cls),
