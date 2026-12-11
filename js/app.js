@@ -1266,7 +1266,7 @@ function renderOverview(budget) {
       link: 'See in Budget', fn: function () { ovGoBudget('over'); } });
   }
   if (near.length) {
-    items.push({ dot: 'amber', title: near.length + (near.length === 1 ? ' category is' : ' categories are') + ' nearly used',
+    items.push({ dot: 'red', title: near.length + (near.length === 1 ? ' category is' : ' categories are') + ' nearly used',
       sub: '90% or more of the planned amount is spent', link: 'See in Budget', fn: function () { ovGoBudget('near'); } });
   }
   if (track.unplannedSpent > 0) {
