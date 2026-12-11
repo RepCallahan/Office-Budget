@@ -9,9 +9,8 @@ var toastTimer = null;
 
 Vault.applyTheme(t);
 
-// Reads and saves go through the store: Google storage once this board has been
-// moved (automatically, on first open), Trello until then. The script link comes
-// from Office Budget on this computer, or from Settings > Google storage.
+// Reads and saves go through the store: office storage once this board has been
+// moved (automatically, on first open), Trello until then. 20261212c: always the Callahan Office server.
 var store = Vault.createStore(t, {
   canWrite: function () { return canWrite; },
   link: function () { return OfficeCloud.rememberedUrl(); }
@@ -136,7 +135,7 @@ function renderCapacity() {
   var banner = $('banner');
   if (cap.cloudError) {
     banner.hidden = false; banner.className = 'banner is-full';
-    banner.textContent = 'Office Passwords could not move to Google storage yet, so it is still using Trello and works as before. ' + Vault.saveErrorMessage(cap.cloudError);
+    banner.textContent = 'Office Passwords could not move to office storage yet, so it is still using Trello and works as before. ' + Vault.saveErrorMessage(cap.cloudError);
   } else if (cap.missing && cap.missing.length) {
     banner.hidden = false; banner.className = 'banner';
     banner.textContent = Vault.missingCardMessage();
@@ -173,15 +172,12 @@ function renderSettings() {
 function renderCloud(cap) {
   var google = !!cap.google;
   text($('about-text'), google
-    ? 'Logins are stored in Google, in the Office Budget Email script, and only people with access to this board can open them. They are not encrypted.'
+    ? 'Logins are kept in office storage, and only people with access to this board can open them. They are not encrypted.'
     : 'Logins are stored on Password Storage cards on this Trello board and are visible to anyone who has access to the board. They are not encrypted. After you open this app once, you can archive the storage card (or its list) so it stays off the board — do not delete it.');
-  text($('cloud-status'), google
-    ? 'Logins are stored in Google.'
-    : 'Logins are still on Trello. Paste the Office Budget Email script link (the same Webhook URL Office Budget uses) and click Save link. Your logins then move to Google automatically.');
-  $('cloud-form').hidden = google || !canWrite;
+  if (window.OfficeCloud && OfficeCloud.showInfo) OfficeCloud.showInfo('Version ' + Vault.ASSET_VERSION);   // 20261212c: App information
 }
 
-$('cloud-form').addEventListener('submit', function (e) {
+if ($('cloud-form')) $('cloud-form').addEventListener('submit', function (e) {   // 20261212c: the form is gone
   e.preventDefault();
   text($('cloud-error'), '');
   var btn = submitBtn(e);
@@ -192,7 +188,7 @@ $('cloud-form').addEventListener('submit', function (e) {
     data = d;
     renderList();
     renderSettings();
-    if (store.mode() === 'google') { $('cloud-url').value = ''; toast('Moved to Google'); }
+    if (store.mode() === 'google') { $('cloud-url').value = ''; toast('Moved to office storage'); }
     else if (store.error()) text($('cloud-error'), Vault.saveErrorMessage(store.error()));
   }).catch(function (err) {
     text($('cloud-error'), Vault.saveErrorMessage(err));

@@ -31,7 +31,7 @@
   var KEY = 'p';
   var LIMIT = 4096;
   var WARN_RATIO = 0.8;
-  var ASSET_VERSION = '20261211a';
+  var ASSET_VERSION = '20261212c';   // 20261212c CallahanOffice (was 20261211a)
   var MAX = { name: 40, url: 80, user: 60, pass: 64, desc: 500 };
   var STORAGE_NAME_RE = /^\s*password storage(?:\s+(\d+))?(?:\b.*)?$/i;
 
@@ -500,7 +500,7 @@
 
   function storageLineText(info) {
     if (info && info.google) {
-      return 'Logins are stored in Google (in the Office Budget Email script). Storage used: ' + info.percent + '% (' + info.used.toLocaleString('en-US') + ' of ' + info.limit.toLocaleString('en-US') + ' characters).';
+      return 'Logins are kept in office storage. Storage used: ' + info.percent + '% (' + info.used.toLocaleString('en-US') + ' of ' + info.limit.toLocaleString('en-US') + ' characters).';
     }
     var cards = (info && info.cardCount) || 0;
     var where;

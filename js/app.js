@@ -284,7 +284,7 @@ function renderBanners(budget) {
   else if (info.needSetup) box.appendChild(el('div', { className: 'banner banner-warn', text: BudgetSync.setupCardMessage() }));
   else if (info.warn) box.appendChild(el('div', { className: 'banner banner-warn', text: BudgetSync.warnMessage(info) }));
   if (info.cloudError) {
-    box.appendChild(el('div', { className: 'banner banner-over', text: 'Office Budget could not move to Google storage yet, so it is still using Trello and works as before. ' + BudgetSync.saveErrorMessage(info.cloudError) }));
+    box.appendChild(el('div', { className: 'banner banner-over', text: 'Office Budget could not move to office storage yet, so it is still using Trello and works as before. ' + BudgetSync.saveErrorMessage(info.cloudError) }));
   }
   if (info.missing && info.missing.length) {
     box.appendChild(el('div', { className: 'banner banner-warn', text: 'A Budget Storage card could not be read. If you archived it, that is okay. If expenses are missing, open Menu → Archived items, send the “Budget Storage” card back to the board, and reopen Office Budget. Do not delete those cards.' }));
@@ -348,7 +348,43 @@ function renderSpendList(host, rows, emptyText) {
   host.appendChild(ul);
 }
 
+// 20261212c: Expenses by category (logged expenses only, grouped by each expense's own category; read-only, nothing saved)
+function renderExpensesByCategory(budget) {
+  var host = document.getElementById('expense-categories');
+  if (!host) return;
+  host.textContent = '';
+  var sum = BudgetSync.expensesByCategory(budget);
+  if (!sum.rows.length) {
+    host.appendChild(el('p', { className: 'empty-table', text: 'No expenses logged yet.' }));
+    return;
+  }
+  var body = sum.rows.map(function (row) {
+    return el('tr', null, [
+      el('td', { text: row.label }),
+      el('td', { className: 'num', text: String(row.count) }),
+      el('td', { className: 'num', text: BudgetSync.formatMoney(row.amount) }),
+      el('td', { className: 'num', text: row.share + '%' })
+    ]);
+  });
+  body.push(el('tr', { className: 'cat-total-row' }, [
+    el('td', null, [el('strong', { text: 'Total' })]),
+    el('td', { className: 'num' }, [el('strong', { text: String(sum.count) })]),
+    el('td', { className: 'num' }, [el('strong', { text: BudgetSync.formatMoney(sum.total) })]),
+    el('td', { className: 'num' }, [el('strong', { text: sum.total > 0 ? '100%' : '0%' })])
+  ]));
+  host.appendChild(el('table', { className: 'expenses expenses-by-category' }, [
+    el('thead', null, [el('tr', null, [
+      el('th', { text: 'Category' }),
+      el('th', { className: 'num', text: 'Expenses' }),
+      el('th', { className: 'num', text: 'Total spent' }),
+      el('th', { className: 'num', text: 'Share' })
+    ])]),
+    el('tbody', null, body)
+  ]));
+}
+
 function renderCategories(budget) {
+  renderExpensesByCategory(budget);   // 20261212c
   var host = document.getElementById('category-totals');
   host.textContent = '';
   var track = BudgetSync.plannedTracking(budget);
@@ -620,17 +656,14 @@ function renderSettings(budget) {
   var storageHelp = document.getElementById('storage-help');
   if (storageHelp) storageHelp.hidden = !!info.google;
   var ver = document.getElementById('app-version');
-  if (ver) text(ver, 'v' + BudgetSync.ASSET_VERSION);
+  if (ver) text(ver, 'Version ' + BudgetSync.ASSET_VERSION);
+  if (window.OfficeCloud && OfficeCloud.showInfo) OfficeCloud.showInfo('Version ' + BudgetSync.ASSET_VERSION);   // 20261212c: App information (version + last refresh)
   var restoreBtn = document.getElementById('restore-cats-btn');
   if (restoreBtn) restoreBtn.disabled = !canWrite;
   if (info.full || info.needCard) document.getElementById('exp-save').disabled = true;
-  var urlField = document.getElementById('webhook-url');
-  if (urlField && document.activeElement !== urlField) urlField.value = budget.k || '';
   var status = document.getElementById('webhook-status');
   if (status) {
     var statusParts = [];
-    if (!budget.k) statusParts.push('No webhook saved yet.');
-    else statusParts.push('Webhook saved.');
     var statusInfo = webhookStatus || (budget.n ? { at: budget.n, ok: !!budget.o, kind: 'snapshot' } : null);
     if (statusInfo && statusInfo.at) {
       var when = BudgetSync.formatDateTimeChicago(statusInfo.at);
@@ -640,13 +673,13 @@ function renderSettings(budget) {
         statusParts.push(statusInfo.ok ? ('Last snapshot saved ' + when + '.') : ('Last snapshot try failed ' + when + '.'));
       }
     }
-    if (budget.k) statusParts.push('On the last day of the month, Apps Script emails the latest snapshot. Expenses entered after the last open will not be in that email until someone opens the app. Apps Script responses cannot be read from Trello (the request is sent without CORS), so “saved” means the request left this browser without a network error.');
+    statusParts.push('On the last day of the month, the office emails the latest snapshot. Expenses entered after the last open will not be in that email until someone opens the app.');
     text(status, statusParts.join(' '));
   }
   var hookSave = document.getElementById('webhook-save');
   var hookSend = document.getElementById('webhook-send');
   if (hookSave) hookSave.disabled = !canWrite;
-  if (hookSend) hookSend.disabled = !canWrite || !budget.k;
+  if (hookSend) hookSend.disabled = !canWrite;
 }
 
 function renderBudget(budget) {
@@ -674,12 +707,12 @@ var snapshotScheduler = BudgetSync.createSnapshotScheduler({
   delay: 800,
   post: function () {
     var budget = currentBudget;
-    if (!budget || !budget.k) return;
+    if (!budget) return;   // 20261212c: always sent to the Callahan Office server
     var month = BudgetSync.chicagoYearMonth();
     var payload = BudgetSync.buildMonthlyPayload(budget, month, currentMemberName, 'snapshot');
     // Do not write pluginData after a snapshot. A save would fire t.render,
     // which used to refresh and queue another snapshot in a tight loop.
-    BudgetSync.postWebhook(budget.k, payload).then(function () {
+    BudgetSync.postWebhook('', payload).then(function () {
       webhookStatus = { at: Date.now(), ok: true, month: month, kind: 'snapshot' };
       if (currentBudget) renderSettings(currentBudget);
     }).catch(function (e) {
@@ -690,7 +723,7 @@ var snapshotScheduler = BudgetSync.createSnapshotScheduler({
 });
 
 function queueSnapshot(reason) {
-  if (!currentBudget || !currentBudget.k) return;
+  if (!currentBudget) return;
   snapshotScheduler.queue(reason);
 }
 
@@ -1115,41 +1148,22 @@ document.getElementById('restore-cats-btn').addEventListener('click', function (
 });
 
 
-document.getElementById('webhook-form').addEventListener('submit', function (event) {
-  event.preventDefault();
-  var err = document.getElementById('webhook-error');
-  BudgetSync.showError(err, '');
-  var url = document.getElementById('webhook-url').value;
-  if (isBusy(submitBtn(event))) return;
-  withDots(submitBtn(event), store.load().then(function (budget) {
-    if (!budget) throw new Error('NO_BUDGET');
-    return store.save(BudgetSync.setWebhookUrl(budget, url)).then(function () {
-      return store.linkChanged(url);
-    });
-  }).then(refresh).catch(function (e) {
-    if (e && e.code === 'HTTPS') return BudgetSync.showError(err, 'Use an https URL (or localhost for a test).');
-    if (e && e.code === 'URL') return BudgetSync.showError(err, 'Enter a valid webhook URL.');
-    if (e && (e.code === 'FULL' || e.code === 'NEED_CARD')) return BudgetSync.showError(err, BudgetSync.saveErrorMessage(e));
-    BudgetSync.showError(err, errText(e, 'Could not save the webhook URL. Please try again.'));
-  }));
-});
+document.getElementById('webhook-form').addEventListener('submit', function (event) { event.preventDefault(); });   // 20261212c: no link to save
 
 document.getElementById('webhook-send').addEventListener('click', function () {
   var err = document.getElementById('webhook-error');
   BudgetSync.showError(err, '');
-  if (!currentBudget || !currentBudget.k) {
-    return BudgetSync.showError(err, 'Save a webhook URL first.');
-  }
+  if (!currentBudget) return;
   var month = BudgetSync.chicagoYearMonth();
   var payload = BudgetSync.buildMonthlyPayload(currentBudget, month, currentMemberName, 'email');
-  var url = currentBudget.k;
+  var url = '';   // 20261212c: the Callahan Office server
   if (isBusy(document.getElementById('webhook-send'))) return;
   withDots(document.getElementById('webhook-send'), BudgetSync.postWebhook(url, payload).then(function () {
     webhookStatus = { at: Date.now(), ok: true, month: month, kind: 'email' };
     renderSettings(currentBudget);
   }).catch(function (e) {
     webhookStatus = { at: Date.now(), ok: false, kind: 'email' };
-    BudgetSync.showError(err, 'The update could not be sent. Check the URL and try again.');
+    BudgetSync.showError(err, 'The update could not be sent. Try again in a minute.');
     renderSettings(currentBudget);
   }));
 });

@@ -192,7 +192,7 @@ function normalize(o) {
 }
 function adoptObj(o) { st = normalize(o); HM = holidayMap(); }
 function storageMsg() {
-  if (SYNC.off) return 'Time Off needs the Hub’s Google storage. Ask the office owner to connect it in Settings.';
+  if (SYNC.off) return 'Time Off needs the Hub’s office storage. Reopen Office Hub.';
   return 'Couldn’t reach Office Hub storage' + (SYNC.err ? ' (' + SYNC.err + ')' : '') + '. Close and reopen Office Hub to try again.';
 }
 function errCode(err) { return String((err && (err.code || err.message)) || 'error'); }
@@ -1267,14 +1267,14 @@ function applyCalSearch() {
 
 /* ---------- Outlook subscription (.ics) ---------- */
 function feedToken() { return (st.settings && st.settings.feedToken) || ''; }
-function calBase() { var c = window.OH_CAL; return (c && /^https:\/\/[A-Za-z0-9.\-]+\.[A-Za-z]{2,}(:\d+)?$/.test(String(c.base || ''))) ? String(c.base) : ''; }   // v25: the office Worker (from the office script)
-function feedUrl() { if (!feedToken()) return ''; var b = calBase(); if (b) return b + '/timeoff.ics?token=' + encodeURIComponent(feedToken()); if (!SYNC.cfg) return ''; return SYNC.cfg.u + '?feed=timeoff.ics&token=' + encodeURIComponent(feedToken()); }
+function calBase() { return String((window.OfficeCloud && OfficeCloud.CF_URL) || 'https://callahan-office.calvin-callahan.workers.dev'); }   // v42: always the Callahan Office server   // v25: the office Worker (from the office script)
+function feedUrl() { if (!feedToken()) return ''; var b = calBase(); return b + '/timeoff.ics?token=' + encodeURIComponent(feedToken()); }
 function feedWebcal() { var u = feedUrl(); return calBase() && u ? u.replace(/^https:\/\//, 'webcal://') : ''; }
 function icsCard() {
   var wc = feedWebcal();
   return '<div class="card" id="ics-card"><div class="card-head"><h2>Subscribe in your calendar (.ics)</h2><span class="badge">Read-only feed</span></div>' +
     '<p class="muted" style="margin:0 0 10px">Staff can see approved time off, office holidays, office closed days and PTOA in their own Outlook or Apple Calendar. Optional, one person at a time.</p>' +
-    '<div class="inline-form" style="margin-top:0;padding-top:0;border-top:0"><div class="field"><label for="ics-url">Calendar link</label><input type="text" id="ics-url" readonly value="' + esc(feedUrl() || (SYNC.loaded ? 'Not available: Google storage is not connected' : 'Loading…')) + '"></div><button type="button" class="primary" data-ics="copy">Copy calendar link</button>' +
+    '<div class="inline-form" style="margin-top:0;padding-top:0;border-top:0"><div class="field"><label for="ics-url">Calendar link</label><input type="text" id="ics-url" readonly value="' + esc(feedUrl() || (SYNC.loaded ? 'Not available yet' : 'Loading…')) + '"></div><button type="button" class="primary" data-ics="copy">Copy calendar link</button>' +
     (wc ? '<a class="ghost ics-add" href="' + esc(wc) + '" target="_blank" rel="noopener">Add to my Calendar</a>' : '') +
     '<button type="button" class="ghost" data-ics="download">Download .ics</button></div>' +
     '<ol class="steps"><li><b>Apple Calendar (Mac or iPhone):</b> click <b>Add to my Calendar</b>, then <b>Subscribe</b>. For Location choose <b>iCloud</b> so it also shows on your iPhone, set Auto-refresh to <b>Every hour</b>, and click OK.</li><li><b>Outlook:</b> choose <b>Add calendar</b> › <b>Subscribe from web</b>, paste the calendar link, click <b>Import</b>, and name it “Callahan Office Time Off”. Outlook refreshes it on its own every few hours.</li></ol>' +
@@ -2457,7 +2457,7 @@ function setNotif() {
 var emLog = { at: 0, res: null };
 function paintEmailLog(res) {
   var box = $('em-log-box'); if (!box) return;
-  if (!res || !res.ok) { box.innerHTML = '<p class="muted small-note">Couldn’t load the email log' + (res && res.code ? ' (' + esc(res.code) + ')' : '') + '. Make sure the Apps Script is updated to v10.</p>'; return; }
+  if (!res || !res.ok) { box.innerHTML = '<p class="muted small-note">Couldn’t load the email log' + (res && res.code ? ' (' + esc(res.code) + ')' : '') + '. Try again in a minute.</p>'; return; }
   var L = res.log || [];
   if (!L.length) { box.innerHTML = '<p class="muted small-note">No Time Off emails yet.</p>'; return; }
   box.innerHTML = L.map(function (l) {

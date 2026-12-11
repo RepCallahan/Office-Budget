@@ -1,66 +1,74 @@
 /**
- * OfficeCloud: Google storage for the Office Power-Ups.
+ * OfficeCloud v20261212c (CallahanOffice): office storage for the Office Power-Ups (Office Hub, Office Budget, Office Passwords).
  *
- * Data lives in the Office Budget Email Apps Script (script storage), not on
- * Trello. The script link and a long random key are kept in this Power-Up's
- * board-shared pluginData under "g" ({u: scriptUrl, s: key, on: 1}), which only
- * board members can read. The key is never shown in the app.
+ * Every request goes straight to the Callahan Office server (callahan-office). There is no other address and no
+ * fallback. The board's saved setting (pluginData "g": {u, s, on}) is read as before and never changed: "s" is the
+ * board key, "on" means the board's data is in office storage, and "u" is kept only as a marker (it is not used to
+ * send anything). The key is never shown in the app.
  *
- * Requests are POSTed as text/plain (no CORS preflight). The body starts with
- * "OFFICEDATA1:" so an older copy of the script (which only knows snapshot and
- * email) fails to parse it instead of sending an email.
- *
- * Moving from Trello happens once, automatically, on open:
- *   save link + key on the board -> claim the key in the script -> if Google
- *   already has committed data, use it; otherwise write the Trello copy staged,
- *   read it back, check the text, hash and count match, commit, then turn
- *   Google mode on. Trello data is never changed or removed.
+ * Requests are POSTed as text/plain (no CORS preflight) and start with "OFFICEDATA1:".
+ * v20261212c: every read records how long it took (OfficeCloud.lastRefresh) for the "Last refresh" line.
  */
 (function (root) {
   var PREFIX = 'OFFICEDATA1:';
   var CONFIG_KEY = 'g';
   var TIMEOUT_MS = 25000;
-  var URL_RE = /^https:\/\/script\.google\.com\/(?:a\/macros\/[^/?#]+\/|macros\/)s\/[A-Za-z0-9_-]{10,}\/exec$/;
+  var CF_URL = 'https://callahan-office.calvin-callahan.workers.dev';   // the Callahan Office server (the only address)
+  var LINK_RE = /^https?:\/\/[^\s/?#]+/i;
 
   function cleanUrl(u) {
     return String(u || '').trim().split('#')[0].split('?')[0].replace(/\/+$/, '');
   }
-  function isScriptUrl(u) { return URL_RE.test(cleanUrl(u)); }
+  function isScriptUrl(u) { return LINK_RE.test(cleanUrl(u)); }   // a saved board marker (any link); requests never use it
 
-  /* v20261211a BPRoute: once the office's answers carry "bpRoute" {m:'cf'}, Office Budget and Office Passwords requests to
-     the office's own Google link go to the Office Hub's Cloudflare link instead. No note (today) = exactly as before. Other
-     apps and other links are never redirected. If Cloudflare cannot be reached, a read (get/ping) is sent once to the Google
-     link (which hands it on); a save is never sent twice. The link and key saved on the board are not changed. */
-  var CF_URL = 'https://office-hub-api.calvin-callahan.workers.dev';
-  var GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbxSthFvNWw1clV3AuNNsz5hanqLs92ramgXwQsG9tfKDBylUPdqLhPX2wz-TiEJ0hmWbw/exec';
-  var CF_RE = /^https:\/\/office-hub-api\.[a-z0-9-]+\.workers\.dev$/;
-  var BP_ROUTE_KEY = 'officeBpRoute';
-  function bpRoute() {
-    try { var r = JSON.parse((root.localStorage && root.localStorage.getItem(BP_ROUTE_KEY)) || 'null'); return r && r.m === 'cf' ? 'cf' : ''; } catch (e) { return ''; }
+  /* Older names kept so every caller keeps working: they all answer the Callahan Office server. */
+  function route() { return 'live'; }
+  function noteRoute() {}
+  function bpRoute() { return 'cf'; }
+  function noteBpRoute() {}
+  function urlFor() { return CF_URL; }
+  function bpUrlFor() { return CF_URL; }
+  function bpWebhookUrl() { return CF_URL; }
+  function isReadPayload(p, kind) {
+    p = p || {};
+    if (kind === 'data') return p.a === 'get' || p.a === 'ping';
+    if (p.a === 'hub.v5') { var op = String(p.op || 'state'); return op === 'state' || op === 'stamp' || op === 'boot'; }
+    if (p.a === 'hub.prefs') return String(p.op || 'get') === 'get';
+    return p.a === 'sync' || p.a === 'hub' || p.a === 'to.view';
   }
-  function noteBpRoute(data) {
-    if (!data || !data.bpRoute || typeof data.bpRoute.m !== 'string') return;
+
+  /* Last refresh: how long the last read took and when it finished (Settings: "Last refresh: 0.3s at 9:58 AM"). */
+  var lastRefresh = null;
+  function nowMs() { return (root.performance && root.performance.now) ? root.performance.now() : Date.now(); }
+  function clockText(at) {
+    var d = new Date(at), h = d.getHours(), m = d.getMinutes();
+    return (h % 12 || 12) + ':' + (m < 10 ? '0' : '') + m + ' ' + (h < 12 ? 'AM' : 'PM');
+  }
+  function refreshText(r) {
+    r = r || lastRefresh;
+    if (!r || !r.at) return 'Last refresh: not yet';
+    return 'Last refresh: ' + (Math.max(0, r.ms) / 1000).toFixed(1) + 's at ' + clockText(r.at);
+  }
+  function noteRefresh(t0) {
+    lastRefresh = { ms: Math.round(nowMs() - t0), at: Date.now() };
+    if (root.OfficeCloud) root.OfficeCloud.lastRefresh = lastRefresh;
+    try { var el = root.document && root.document.getElementById('app-refresh'); if (el) el.textContent = refreshText(lastRefresh); } catch (e) {}
+  }
+  // Shows "Version ..." and the last refresh in the App information box.
+  function showInfo(versionText) {
     try {
-      if (!root.localStorage) return;
-      if (data.bpRoute.m === 'cf') root.localStorage.setItem(BP_ROUTE_KEY, JSON.stringify({ m: 'cf', at: Date.now() }));
-      else root.localStorage.removeItem(BP_ROUTE_KEY);
+      var d = root.document; if (!d) return;
+      var v = d.getElementById('app-version'); if (v && versionText) v.textContent = versionText;
+      var r = d.getElementById('app-refresh'); if (r) r.textContent = refreshText(lastRefresh);
     } catch (e) {}
   }
-  /* v20261211b BPMail: the Office Budget "Send update now" post and the monthly snapshot post go straight to the Cloudflare link once the route is cf
-     (same rules as above: only the office's own Google link, only the Budget posts). If Cloudflare cannot be reached, a snapshot (it only replaces the
-     last snapshot) is tried once on the Google link; an email post is never sent twice. */
-  function bpWebhookUrl(u, payload) {
-    u = cleanUrl(u);
-    if (bpRoute() !== 'cf' || u !== GOOGLE_URL || !CF_RE.test(CF_URL)) return u;
-    var m = payload && typeof payload.mode === 'string' ? payload.mode.toLowerCase() : '';
-    return (m === 'snapshot' || m === 'email') ? CF_URL : u;
-  }
-  function isBpRead(p) { return !!p && (p.a === 'get' || p.a === 'ping'); }
-  function bpUrlFor(u, payload) {
-    u = cleanUrl(u);
-    if (bpRoute() !== 'cf' || u !== GOOGLE_URL || !CF_RE.test(CF_URL)) return u;
-    if (!(payload && (payload.app === 'budget' || payload.app === 'passwords'))) return u;
-    return CF_URL;
+  // fetch() for the Hub's own phone requests (same Response back)
+  function fetchFor(u, payload, init) {
+    var t0 = nowMs();
+    return root.fetch(CF_URL, init).then(function (res) {
+      if (res && res.ok && isReadPayload(payload, 'phone')) noteRefresh(t0);
+      return res;
+    });
   }
 
   function makeErr(code, extra) {
@@ -110,12 +118,9 @@
       init.signal = ctrl.signal;
       timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, opts.timeout || TIMEOUT_MS);
     }
-    var base = cleanUrl(url), target = opts.fetch ? base : bpUrlFor(base, payload);   // v20261211a BPRoute
+    var target = CF_URL, t0 = nowMs();   // v20261212c: always the Callahan Office server (the saved board marker is not used)
     return Promise.resolve().then(function () {
-      return fetchImpl(target, init).then(null, function (e) {
-        if (target === base || (e && e.name === 'AbortError') || !isBpRead(payload)) throw e;
-        return fetchImpl(base, init);   // BPRoute: Cloudflare not reachable -> the Google link, once (reads only: never a double save)
-      });
+      return fetchImpl(target, init);
     }).then(function (res) {
       return res.text();
     }, function () {
@@ -125,8 +130,8 @@
       var data;
       try { data = JSON.parse(txt); } catch (e) { throw makeErr('NOT_UPDATED'); }
       if (!data || typeof data !== 'object') throw makeErr('NOT_UPDATED');
-      noteBpRoute(data);   // v20261211a BPRoute
       if (!data.ok) throw makeErr(String(data.code || 'ERROR'), { rev: data.rev });
+      if (isReadPayload(payload, 'data')) noteRefresh(t0);
       return data;
     }, function (err) {
       if (timer) clearTimeout(timer);
@@ -186,13 +191,12 @@
   /**
    * One-time move. opts: { app, url, fetch, readLocal: () => Promise<{body,count}|null>, countOf: body => number }
    * Resolves with the saved config ({u,s,on:1}). Rejects with err.code on any problem;
-   * in that case Google mode is NOT turned on and Trello data is untouched.
+   * in that case office storage is NOT turned on and Trello data is untouched.
    */
   function connect(t, opts) {
     var app = opts.app;
-    var url = cleanUrl(opts.url);
+    var url = CF_URL;   // v20261212c: a new board is set up on the Callahan Office server (a link passed in is not used)
     var ro = { fetch: opts.fetch, timeout: opts.timeout };
-    if (!isScriptUrl(url)) return Promise.reject(makeErr('URL'));
     var cfg;
     return getConfig(t).then(function (existing) {
       if (isOn(existing)) return existing;
@@ -217,7 +221,7 @@
     }).then(function (remote) {
       if (remote.done) return cfg;
       if (remote.has && !remote.staged) {
-        // Someone already moved this board's data to Google. Use it.
+        // Someone already moved this board's data to office storage. Use it.
         return setConfig(t, { u: cfg.u, s: cfg.s, on: 1 });
       }
       return Promise.resolve(opts.readLocal()).then(function (local) {
@@ -262,26 +266,26 @@
   function errorMessage(err, appName) {
     var code = err && err.code;
     appName = appName || 'this app';
-    if (code === 'NETWORK') return 'Could not reach Google storage. Check the internet connection and reopen ' + appName + '. Nothing was lost.';
-    if (code === 'NOT_UPDATED') return 'Google storage is not ready: the Office Budget Email script needs the new code. Paste it, choose Deploy → Manage deployments → Edit → New version, then reopen ' + appName + '. Nothing was lost.';
-    if (code === 'BAD_SECRET') return 'Google storage refused this board’s key. In the Apps Script editor, run resetDataAccess once, then reopen ' + appName + '. Nothing was lost.';
-    if (code === 'CONFIG_SAVE') return 'Trello would not save the Google storage link on this board. Reopen ' + appName + ' and try again. Nothing was lost.';
-    if (code === 'VERIFY') return 'The copy in Google did not match the Trello data, so ' + appName + ' kept using Trello. Reopen to try again. Nothing was lost.';
+    if (code === 'NETWORK') return 'Could not reach office storage. Check the internet connection and reopen ' + appName + '. Nothing was lost.';
+    if (code === 'NOT_UPDATED') return 'Office storage did not answer as expected. Reopen ' + appName + ' in a minute. Nothing was lost.';
+    if (code === 'BAD_SECRET') return 'Office storage did not accept this board’s key. Nothing was lost.';
+    if (code === 'CONFIG_SAVE') return 'Trello would not save the office storage setting on this board. Reopen ' + appName + ' and try again. Nothing was lost.';
+    if (code === 'VERIFY') return 'The copy in office storage did not match the Trello data, so ' + appName + ' kept using Trello. Reopen to try again. Nothing was lost.';
     if (code === 'CONFLICT') return 'Someone else just saved a change. Close and reopen ' + appName + ', then try again.';
-    if (code === 'TOO_BIG') return 'Google storage is full for ' + appName + '. Nothing was saved.';
-    if (code === 'NO_DATA') return 'That script link does not have this board’s data, so the old link was kept.';
-    if (code === 'URL') return 'Paste the Apps Script web app link (https://script.google.com/…/exec).';
-    return 'Google storage had a problem. Reopen ' + appName + ' and try again. Nothing was lost.';
+    if (code === 'TOO_BIG') return 'Office storage is full for ' + appName + '. Nothing was saved.';
+    if (code === 'NO_DATA') return 'Office storage does not have this board’s data, so nothing was changed.';
+    if (code === 'NOT_AVAILABLE') return 'This is not available. Nothing was changed.';
+    if (code === 'URL') return 'Office storage is set up automatically. Reopen ' + appName + '.';
+    return 'Office storage had a problem. Reopen ' + appName + ' and try again. Nothing was lost.';
   }
 
-  // Lets Office Passwords find the script link that Office Budget already uses
-  // (same github.io site). Only the link is shared, never the key.
+  // Older Office Passwords copies ask for the link Office Budget uses: it is the Callahan Office server. Only the link, never the key.
   var LS_KEY = 'officeScriptUrl';
   function rememberUrl(u) {
     try { if (isScriptUrl(u) && root.localStorage) root.localStorage.setItem(LS_KEY, cleanUrl(u)); } catch (e) {}
   }
   function rememberedUrl() {
-    try { var u = root.localStorage && root.localStorage.getItem(LS_KEY); return isScriptUrl(u) ? cleanUrl(u) : ''; } catch (e) { return ''; }
+    return CF_URL;
   }
 
   root.OfficeCloud = {
@@ -291,7 +295,9 @@
     parseConfig: parseConfig, isOn: isOn, getConfig: getConfig, setConfig: setConfig,
     getWithClaim: getWithClaim, connect: connect, changeUrl: changeUrl, errorMessage: errorMessage,
     rememberUrl: rememberUrl, rememberedUrl: rememberedUrl,
-    bpUrlFor: bpUrlFor, bpRoute: bpRoute, noteBpRoute: noteBpRoute, bpWebhookUrl: bpWebhookUrl   // v20261211a BPRoute, v20261211b BPMail
+    urlFor: urlFor, fetchFor: fetchFor, route: route, noteRoute: noteRoute,
+    bpUrlFor: bpUrlFor, bpRoute: bpRoute, noteBpRoute: noteBpRoute, bpWebhookUrl: bpWebhookUrl,
+    CF_URL: CF_URL, VERSION: '20261212c', lastRefresh: null, refreshText: refreshText, showInfo: showInfo, clockText: clockText
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.OfficeCloud;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

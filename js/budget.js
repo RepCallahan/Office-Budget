@@ -61,7 +61,7 @@
 
   // Bump this when uploading a new copy to GitHub Pages so Trello and the
   // browser fetch fresh HTML, JS, CSS, and icons instead of a cached copy.
-  var ASSET_VERSION = '20261211b';
+  var ASSET_VERSION = '20261212c';   // 20261212c CallahanOffice + Expenses by category (was 20261211b)
 
   function publicBaseUrl() {
     var path = window.location.pathname || '/';
@@ -872,7 +872,7 @@
   }
 
   function warnMessage(info) {
-    if (info && info.google) return 'Google storage for this budget is getting full (' + info.percent + '%). Use Archive / roll up to free space.';
+    if (info && info.google) return 'Office storage for this budget is getting full (' + info.percent + '%). Use Archive / roll up to free space.';
     var extra = info && info.cardCount ? ' across the board and ' + info.cardCount + ' storage card' + (info.cardCount === 1 ? '' : 's') : '';
     return 'Storage is getting full (' + (info && info.percent) + '% of Trello’s limit' + extra + '). After you reconcile with the state report, use Archive / roll up to free space, or add another Budget Storage card.';
   }
@@ -886,7 +886,7 @@
 
   function storageLineText(info) {
     if (info && info.google) {
-      return 'Your budget is stored in Google (in the Office Budget Email script). Storage used: ' + info.percent + '% (' + info.used.toLocaleString('en-US') + ' of ' + info.limit.toLocaleString('en-US') + ' characters).';
+      return 'Your budget is kept in office storage. Storage used: ' + info.percent + '% (' + info.used.toLocaleString('en-US') + ' of ' + info.limit.toLocaleString('en-US') + ' characters).';
     }
     var cards = info.cardCount || 0;
     var where = cards ? (' across the board and ' + cards + ' storage card' + (cards === 1 ? '' : 's')) : " of Trello’s board limit";
@@ -1185,6 +1185,32 @@
       if (b.amount !== a.amount) return b.amount - a.amount;
       return a.label < b.label ? -1 : a.label > b.label ? 1 : 0;
     });
+  }
+
+  /* 20261212c Expenses by category: every logged expense, grouped by its own category name (the planned category it is linked to,
+     or the category it was entered with). Read-only. rows: [{ label, count, amount, share }] sorted by amount (largest first), then name.
+     share = whole percent of all logged expenses. Amounts are rounded to cents. */
+  function expensesByCategory(budget) {
+    var groups = {}, order = [], total = 0, count = 0;
+    ((budget && budget.e) || []).forEach(function (item) {
+      var packed = (item.catPacked != null && item.catPacked !== '') ? item.catPacked : packCategory(item);
+      var label = String(categoryLabel(packed, budget) || 'Other');
+      var amount = Number(item.amount) || 0;
+      if (!groups[label]) { groups[label] = { amount: 0, count: 0 }; order.push(label); }
+      groups[label].amount += amount;
+      groups[label].count += 1;
+      total += amount;
+      count += 1;
+    });
+    total = moneyRound(total);
+    var rows = order.map(function (label) {
+      var amt = moneyRound(groups[label].amount);
+      return { label: label, count: groups[label].count, amount: amt, share: total > 0 ? Math.round((amt / total) * 100) : 0 };
+    }).sort(function (a, b) {
+      if (b.amount !== a.amount) return b.amount - a.amount;
+      return a.label < b.label ? -1 : a.label > b.label ? 1 : 0;
+    });
+    return { rows: rows, total: total, count: count };
   }
 
   var UNITEMIZED_LABEL = 'Other / unitemized';
@@ -1648,12 +1674,8 @@
       });
     }
     var lib = cloudLib();
-    var target = lib && lib.bpWebhookUrl ? lib.bpWebhookUrl(url, payload) : url;   // v20261211b: Cloudflare once the office route is cf
-    return send(target).catch(function (err) {
-      var snap = payload && String(payload.mode || '').toLowerCase() === 'snapshot';
-      if (target !== url && snap) return send(url);   // a snapshot only replaces the last one: safe to try once on the Google link
-      throw err;
-    }).then(function () {
+    var target = (lib && lib.CF_URL) || 'https://callahan-office.calvin-callahan.workers.dev';   // 20261212c: always the Callahan Office server, no other address
+    return send(target).then(function () {
       return { ok: true };
     });
   }
@@ -2025,6 +2047,7 @@
     deletePlannedCategory: deletePlannedCategory,
     sortExpenses: sortExpenses,
     categoryTotals: categoryTotals,
+    expensesByCategory: expensesByCategory,   // 20261212c
     plannedTracking: plannedTracking,
     UNITEMIZED_LABEL: UNITEMIZED_LABEL,
     OFFICE_GROUPS: OFFICE_GROUPS,
