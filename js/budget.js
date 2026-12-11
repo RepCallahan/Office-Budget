@@ -61,7 +61,7 @@
 
   // Bump this when uploading a new copy to GitHub Pages so Trello and the
   // browser fetch fresh HTML, JS, CSS, and icons instead of a cached copy.
-  var ASSET_VERSION = '20261212f';   // 20261212f Planned categories as one editable table (was 20261212e)
+  var ASSET_VERSION = '20261212g';   // 20261212g Planned categories as one editable table (was 20261212e)
 
   function publicBaseUrl() {
     var path = window.location.pathname || '/';
