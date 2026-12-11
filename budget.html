@@ -16,13 +16,13 @@
       @keyframes loader-pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.96); opacity: .85; } }
       @media (prefers-reduced-motion: reduce) { #app-loader .loader-ring, #app-loader .loader-seal img { animation-duration: 3s; } }
     </style>
-    <link rel="stylesheet" href="./css/app.css?v=20261212f">
-    <link rel="stylesheet" href="./css/report.css?v=20261212f">
+    <link rel="stylesheet" href="./css/app.css?v=20261212g">
+    <link rel="stylesheet" href="./css/report.css?v=20261212g">
     <script src="https://p.trellocdn.com/power-up.min.js"></script>
   </head>
   <body>
     <div id="app-loader" role="status" aria-live="polite">
-      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261212f" width="88" height="88" alt=""></div>
+      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261212g" width="88" height="88" alt=""></div>
       <p class="loader-text">Loading budget…</p>
     </div>
     <p id="cloud-error" class="banner banner-over" role="alert" hidden></p>
@@ -51,7 +51,7 @@
       <div id="view-budget" class="view" hidden>
         <aside class="sidebar" aria-label="Budget sections">
           <div class="sidebar-brand">
-            <img class="sidebar-logo" src="./img/wi-seal.png?v=20261212f" width="192" height="200" alt="Wisconsin state seal">
+            <img class="sidebar-logo" src="./img/wi-seal.png?v=20261212g" width="192" height="200" alt="Wisconsin state seal">
             <span class="sidebar-title">Rep. Callahan<span class="sidebar-break"></span> Office Budget</span>
           </div>
           <nav class="sidebar-nav">
@@ -70,10 +70,6 @@
             <button type="button" class="nav-btn" data-section="expenses">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></svg>
               Expenses
-            </button>
-            <button type="button" class="nav-btn" data-section="categories">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
-              Categories
             </button>
             <button type="button" class="nav-btn" data-section="reports">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>
@@ -119,8 +115,10 @@
                 <span id="hero-used" class="used-label">0% used</span>
               </div>
             </header>
-            <div class="workspace">
-              <section class="expenses-col" aria-label="Recent expenses">
+            <div class="ov-grid">
+              <div class="ov-left">
+                <section class="panel panel-wide" id="ov-attn" aria-label="Needs your attention"></section>
+                <section class="expenses-col" aria-label="Recent expenses">
                 <div class="col-head">
                   <div>
                     <h2>Recent expenses</h2>
@@ -130,7 +128,10 @@
                 </div>
                 <div id="recent-table-wrap" class="table-wrap"></div>
               </section>
-              <div id="form-slot-overview" class="form-slot">
+                <section class="panel panel-wide" id="ov-groups" aria-label="Where the money is going"></section>
+              </div>
+              <div class="ov-right">
+                <div id="form-slot-overview" class="form-slot">
         <aside id="expense-panel" class="panel panel-accent">
           <h2 id="form-heading">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" aria-hidden="true">
@@ -159,6 +160,7 @@
                 <option value="">Choose a category</option>
               </select>
               <input id="exp-other" type="text" maxlength="40" placeholder="Describe the category" hidden>
+              <span id="exp-cat-hint" class="hint"></span>
             </div>
             <p class="hint">Entered by: <strong id="exp-by">you</strong></p>
             <div id="exp-error" class="error" role="alert"></div>
@@ -169,6 +171,8 @@
             </div>
           </form>
         </aside>
+              </div>
+                <section class="panel panel-wide" id="ov-pace" aria-label="Money versus time"></section>
               </div>
             </div>
           </section>
@@ -274,28 +278,43 @@
             </section>
           </section>
 
-          <section id="section-categories" class="app-section" data-section-panel="categories" hidden>
-            <section class="panel panel-wide">
-              <h2>Spend by category</h2>
-              <p class="col-sub">A read-only look at where spending went this period, including amounts already on each category. To plan amounts for the biennium, use the Budget page.</p>
-              <div id="category-totals"></div>
-            </section>
-          </section>
-
           <section id="section-reports" class="app-section report-section" data-section-panel="reports" hidden>
-            <div class="toolbar no-print">
-              <div class="toolbar-copy">
-                <h2>Session report</h2>
-                <p class="col-sub">Preview the printable report for this period. Save a PDF before you reset for the next session.</p>
+            <div class="rp-grid">
+              <div class="rp-side no-print">
+                <section class="panel panel-wide">
+                  <h2>Session report</h2>
+                  <p class="col-sub">Choose what goes in the report. The preview is what prints.</p>
+                  <div class="rp-opts">
+                    <h3 class="rp-h">Include</h3>
+                    <label class="rp-chk"><input type="checkbox" data-sec="summary" checked disabled> Budget summary <span class="muted">(always)</span></label>
+                    <label class="rp-chk"><input type="checkbox" data-sec="highlights" checked> Highlights</label>
+                    <label class="rp-chk"><input type="checkbox" data-sec="plan" checked> Planned vs spent, by group</label>
+                    <label class="rp-chk"><input type="checkbox" data-sec="bycat" checked> Expenses by category</label>
+                    <label class="rp-chk"><input type="checkbox" data-sec="list" checked> Expense list</label>
+                    <label class="rp-chk"><input type="checkbox" data-sec="sign"> Reviewed-by line</label>
+                    <div class="field"><label for="rp-range">Expenses from</label><select id="rp-range"></select></div>
+                    <div class="field"><label for="rp-sort">Sort the expense list by</label>
+                      <select id="rp-sort"><option value="date">Date, newest first</option><option value="cat">Category</option><option value="by">Who entered it</option></select></div>
+                  </div>
+                  <div class="rp-acts">
+                    <button type="button" id="print-btn" class="primary">Print / Save as PDF</button>
+                    <button type="button" id="csv-btn" class="ghost-btn">Download for Excel (CSV)</button>
+                  </div>
+                </section>
+                <section class="panel panel-wide rp-close">
+                  <h2>Close out this session</h2>
+                  <p id="rp-close-sub" class="col-sub">Do these in order. The reset clears expenses and spending, and keeps every category.</p>
+                  <ol class="rp-steps">
+                    <li id="st1"><span class="rp-n">1</span><div><b>Save the report as a PDF</b><div class="muted small" id="st1t">Press Print / Save as PDF above.</div></div></li>
+                    <li id="st2"><span class="rp-n">2</span><div><label class="rp-chk"><input type="checkbox" id="st2c"> <b>I checked the totals against the state report</b></label></div></li>
+                    <li id="st3"><span class="rp-n">3</span><div><b>Reset for the next session</b><div class="muted small">Unlocks after steps 1 and 2.</div>
+                      <button type="button" id="confirm-reset-btn" class="ghost-btn danger" disabled>Reset for next session</button></div></li>
+                  </ol>
+                  <div id="report-error" class="error" role="alert"></div>
+                </section>
               </div>
-              <div class="toolbar-actions">
-                <button type="button" id="print-btn" class="primary">Print / Save as PDF</button>
-                <button type="button" id="confirm-reset-btn" class="confirm">I've saved the report, reset for next session</button>
-                <button type="button" id="back-btn" class="ghost-btn">Back to overview</button>
-              </div>
-              <div id="report-error" class="error" role="alert"></div>
+              <div class="rp-paper"><article id="report" class="page"></article></div>
             </div>
-            <article id="report" class="page"></article>
           </section>
 
           <section id="section-settings" class="app-section" data-section-panel="settings" hidden>
@@ -348,7 +367,7 @@
               <button type="button" id="remove-btn" class="ghost-btn danger">Remove budget from this board</button>
               <p class="hint" id="storage-help">Expenses are stored on a Trello card named “Budget Storage 1 – Don't delete (budget data)”. Add that card once, then reopen Office Budget. You can archive the card so it stays off the board — just don’t delete it. If one card fills up, add “Budget Storage 2 – Don't delete (budget data)” the same way.</p>
               <p id="storage-line" class="storage"></p>
-              <p id="app-version" class="version-line">Version 20261212f</p>
+              <p id="app-version" class="version-line">Version 20261212g</p>
               <p id="app-refresh" class="version-line">Last refresh: not yet</p>
             </section>
             </div>
@@ -358,8 +377,8 @@
       </div>
     </div>
     <div id="pp-ov" class="pp-ov" hidden></div>
-    <script src="./js/cloud.js?v=20261212f"></script>
-    <script src="./js/budget.js?v=20261212f"></script>
-    <script src="./js/app.js?v=20261212f"></script>
+    <script src="./js/cloud.js?v=20261212g"></script>
+    <script src="./js/budget.js?v=20261212g"></script>
+    <script src="./js/app.js?v=20261212g"></script>
   </body>
 </html>

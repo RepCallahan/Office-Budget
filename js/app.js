@@ -102,7 +102,7 @@ function placeExpenseForm(section) {
 }
 
 function showSection(name) {
-  var allowed = { overview: true, budget: true, expenses: true, categories: true, reports: true, settings: true };
+  var allowed = { overview: true, budget: true, expenses: true, reports: true, settings: true };
   if (!allowed[name]) name = 'overview';
   currentSection = name;
   document.querySelectorAll('.nav-btn[data-section]').forEach(function (btn) {
@@ -169,6 +169,7 @@ function el(tag, attrs, children) {
 }
 
 var expOther = document.getElementById('exp-other');
+document.getElementById('exp-category').addEventListener('change', function () { updateCategoryHint(); });
 
 function packedFromForm(value) {
   var catVal = String(value || '');
@@ -206,6 +207,7 @@ function fillCategorySelect(budget, selectedPacked) {
     expOther.hidden = true;
     expOther.value = '';
   }
+  updateCategoryHint();
 }
 
 function svgIcon(name, size) {
@@ -322,30 +324,6 @@ function renderSummary(budget) {
   text(document.getElementById('expense-heading'), budget.e.length === 1 ? '1 expense' : budget.e.length + ' expenses');
 }
 
-function renderSpendList(host, rows, emptyText) {
-  if (!rows.length) {
-    host.appendChild(el('p', { className: 'empty-table', text: emptyText }));
-    return;
-  }
-  var max = 0;
-  rows.forEach(function (row) {
-    if (row.amount > max) max = row.amount;
-  });
-  var ul = el('ul', { className: 'cat-totals' });
-  rows.forEach(function (row) {
-    var width = max > 0 ? Math.max(2, Math.round((row.amount / max) * 100)) : 0;
-    var bar = el('div', { className: 'cat-bar' });
-    bar.style.width = width + '%';
-    ul.appendChild(el('li', null, [
-      el('div', { className: 'cat-row' }, [
-        el('span', { className: 'cat-name', text: row.label }),
-        el('span', { className: 'cat-amount', text: BudgetSync.formatMoney(row.amount) })
-      ]),
-      el('div', { className: 'cat-track' }, [bar])
-    ]));
-  });
-  host.appendChild(ul);
-}
 
 // 20261212d: Expenses by category. Each category row opens to list the expenses in it (date, what it was for, who entered it,
 // amount). Read-only, nothing saved. Open/closed state is kept for this visit only.
@@ -416,29 +394,7 @@ function renderExpensesByCategory(budget) {
 }
 
 function renderCategories(budget) {
-  renderExpensesByCategory(budget);   // 20261212c
-  var host = document.getElementById('category-totals');
-  host.textContent = '';
-  var track = BudgetSync.plannedTracking(budget);
-  var plannedSpend = track.categories.filter(function (row) { return row.spent > 0; }).map(function (row) {
-    return { label: row.name, amount: row.spent };
-  });
-  var hasPlanned = track.categories.length > 0;
-  if (!plannedSpend.length && !track.unplannedGroups.length) {
-    host.appendChild(el('p', { className: 'empty-table', text: 'No category spending to show yet.' }));
-  } else if (hasPlanned) {
-    var plannedBox = el('div', { className: 'cat-group' }, [el('h3', { text: 'Planned categories' })]);
-    renderSpendList(plannedBox, plannedSpend, 'No spending has been logged against a planned category yet.');
-    host.appendChild(plannedBox);
-    var unplannedBox = el('div', { className: 'cat-group' }, [el('h3', { text: 'Unplanned' })]);
-    renderSpendList(unplannedBox, track.unplannedGroups, 'No unplanned expenses this period.');
-    host.appendChild(unplannedBox);
-  } else {
-    renderSpendList(host, BudgetSync.categoryTotals(budget), 'No categorized expenses yet.');
-  }
-  var go = el('button', { className: 'ghost-btn go-budget', type: 'button', text: 'Go to Budget to plan amounts' });
-  go.addEventListener('click', function () { showSection('budget'); });
-  host.appendChild(go);
+  renderExpensesByCategory(budget);
 }
 
 /* 20261212f Planned categories: one table. Type each planned amount in place, then press Save changes once.
@@ -447,7 +403,7 @@ var pp = {
   cats: [], groups: [], newGroups: [], removed: [], total: 0, savedTotal: 0,
   open: {}, filter: 'all', q: '', addTo: null, built: false, refs: {}, grefs: {}
 };
-var PP_COLORS = ['#4f46e5', '#047857', '#d97706', '#0e7490', '#7c3aed', '#be185d', '#65a30d', '#b45309', '#0369a1', '#a21caf', '#9ca3af'];
+var PP_COLORS = ['#1b365d', '#047857', '#d97706', '#0e7490', '#5b7ea8', '#be185d', '#65a30d', '#b45309', '#0369a1', '#7a5c3e', '#9ca3af'];
 var PP_UNITEMIZED = 'Other / unitemized';
 
 function ppParse(v) {
@@ -992,8 +948,7 @@ function renderSettings(budget) {
   text(document.getElementById('set-period-start'), BudgetSync.formatDate(periodStart));
   text(document.getElementById('set-period-end'), BudgetSync.formatDate(BudgetSync.nextBienniumStart(periodStart)));
   document.getElementById('rollup-btn').disabled = !canWrite || !(budget.e && budget.e.length);
-  document.getElementById('confirm-reset-btn').disabled = !canWrite;
-  document.getElementById('remove-btn').hidden = !canWrite;
+    document.getElementById('remove-btn').hidden = !canWrite;
   document.getElementById('exp-save').disabled = !canWrite;
   var info = BudgetSync.storageInfo(budget);
   var storage = document.getElementById('storage-line');
@@ -1036,6 +991,7 @@ function renderBudget(budget) {
   renderPlan(budget);
   renderExpenses(budget);
   renderRecent(budget);
+  renderOverview(budget);
   renderSettings(budget);
   fillCategorySelect(budget, editingId && document.getElementById('exp-category').value ? packedFromForm(document.getElementById('exp-category').value) : '');
   if (currentSection === 'reports') renderReport(budget);
@@ -1269,6 +1225,205 @@ document.getElementById('rollup-btn').addEventListener('click', function () {
   }));
 });
 
+/* ---------- Overview: attention, groups, money vs time (20261212g) ---------- */
+function dayNum(iso) {
+  var p = String(iso || '').split('-');
+  if (p.length !== 3) return NaN;
+  return Date.UTC(+p[0], +p[1] - 1, +p[2]) / 864e5;
+}
+
+function ovGoBudget(filter) {
+  pp.filter = filter || 'all';
+  Array.prototype.slice.call(document.querySelectorAll('#pp-chips .pp-chip')).forEach(function (x) {
+    x.classList.toggle('is-on', x.getAttribute('data-f') === pp.filter);
+  });
+  showSection('budget');
+  ppRender();
+}
+
+function ovBar(pct, cls) {
+  return el('div', { className: 'gbar', 'aria-hidden': 'true' }, [
+    el('i', { className: cls || '', style: 'width:' + Math.max(0, Math.min(100, pct)) + '%' })
+  ]);
+}
+
+function renderOverview(budget) {
+  var attn = document.getElementById('ov-attn');
+  if (!attn) return;
+  var track = BudgetSync.plannedTracking(budget);
+  var money = BudgetSync.formatMoney;
+  var start = budget.p || BudgetSync.currentBienniumStart();
+  var end = BudgetSync.nextBienniumStart(start);
+  var days = Math.round(dayNum(end) - dayNum(BudgetSync.todayISO()));
+
+  /* needs your attention */
+  var overs = track.categories.filter(function (c) { return c.status === 'over'; });
+  var near = track.categories.filter(function (c) { return c.status === 'warn'; });
+  var items = [];
+  if (overs.length) {
+    items.push({ dot: 'red', title: overs.length + (overs.length === 1 ? ' category is' : ' categories are') + ' over plan',
+      sub: overs.slice(0, 3).map(function (c) { return c.name + ' by ' + money(c.spent - c.planned); }).join(', ') + (overs.length > 3 ? ' and ' + (overs.length - 3) + ' more' : ''),
+      link: 'See in Budget', fn: function () { ovGoBudget('over'); } });
+  }
+  if (near.length) {
+    items.push({ dot: 'amber', title: near.length + (near.length === 1 ? ' category is' : ' categories are') + ' nearly used',
+      sub: '90% or more of the planned amount is spent', link: 'See in Budget', fn: function () { ovGoBudget('near'); } });
+  }
+  if (track.unplannedSpent > 0) {
+    items.push({ dot: 'blue', title: money(track.unplannedSpent) + ' is not on a planned category',
+      sub: 'Spending that is not assigned to a planned category', link: 'See in Budget', fn: function () { ovGoBudget('all'); } });
+  }
+  if (days > 0 && days <= 90) {
+    items.push({ dot: 'green', title: 'New biennium starts ' + BudgetSync.formatDate(end) + ' (' + days + (days === 1 ? ' day)' : ' days)'),
+      sub: 'Save the session report, then reset for the next session', link: 'Open Reports', fn: function () { showSection('reports'); } });
+  } else if (days <= 0) {
+    items.push({ dot: 'green', title: 'A new biennium has started',
+      sub: 'Save the session report, then reset for the next session', link: 'Open Reports', fn: function () { showSection('reports'); } });
+  }
+  attn.textContent = '';
+  attn.appendChild(el('div', { className: 'ov-h' }, [el('h2', { text: 'Needs your attention' })]));
+  if (!items.length) {
+    attn.appendChild(el('p', { className: 'empty-table', text: 'Nothing needs attention right now.' }));
+  } else {
+    var ul = el('ul', { className: 'attn' });
+    items.forEach(function (it) {
+      var b = el('button', { type: 'button', className: 'link', text: it.link });
+      b.addEventListener('click', it.fn);
+      ul.appendChild(el('li', null, [
+        el('span', { className: 'dot ' + it.dot }),
+        el('div', { className: 'tx' }, [el('b', { text: it.title }), el('span', { className: 'muted', text: it.sub })]),
+        b
+      ]));
+    });
+    attn.appendChild(ul);
+  }
+
+  /* where the money is going */
+  var gh = document.getElementById('ov-groups');
+  gh.textContent = '';
+  var gb = el('button', { type: 'button', className: 'ghost-btn', text: 'Open Budget' });
+  gb.addEventListener('click', function () { ovGoBudget('all'); });
+  gh.appendChild(el('div', { className: 'ov-h' }, [
+    el('div', null, [el('h2', { text: 'Where the money is going' }), el('p', { className: 'col-sub', text: 'Spent against the planned amount, by group.' })]),
+    gb
+  ]));
+  var order = [], by = {};
+  track.categories.forEach(function (c) {
+    var key = c.groupName || 'No group';
+    if (!by[key]) { by[key] = { name: key, p: 0, s: 0 }; order.push(key); }
+    by[key].p += c.planned; by[key].s += c.spent;
+  });
+  if (!order.length) {
+    gh.appendChild(el('p', { className: 'empty-table', text: 'No planned categories yet. Plan them on the Budget page.' }));
+  } else {
+    var gl = el('div', { className: 'gl' });
+    order.sort(function (a, b) { return (a === 'No group') - (b === 'No group'); });
+    order.forEach(function (k) {
+      var g = by[k];
+      var pct = g.p > 0 ? Math.round(g.s / g.p * 100) : (g.s > 0 ? 100 : 0);
+      var cls = g.s > g.p ? 'over' : (pct >= 90 ? 'warn' : '');
+      var row = el('div', { className: 'gl-row', role: 'button', tabindex: '0' }, [
+        el('div', null, [el('div', { className: 'gl-n', text: g.name }), el('div', { className: 'gl-s', text: pct + '% used' })]),
+        ovBar(pct, cls),
+        el('div', { className: 'gl-amt' }, [document.createTextNode(money(g.s)), el('span', { text: 'of ' + money(g.p) })])
+      ]);
+      row.addEventListener('click', function () { ovGoBudget('all'); });
+      row.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ovGoBudget('all'); } });
+      gl.appendChild(row);
+    });
+    gh.appendChild(gl);
+  }
+
+  /* money vs time */
+  var pace = document.getElementById('ov-pace');
+  pace.textContent = '';
+  var total = dayNum(end) - dayNum(start);
+  var elapsed = dayNum(BudgetSync.todayISO()) - dayNum(start);
+  var timePct = total > 0 ? Math.max(0, Math.min(100, Math.round(elapsed / total * 100))) : 0;
+  var spent = BudgetSync.spentOf(budget), t = Number(budget.t) || 0;
+  var moneyPct = t > 0 ? Math.max(0, Math.round(spent / t * 100)) : 0;
+  var diff = moneyPct - timePct;
+  var weeks = Math.max(1, (dayNum(end) - dayNum(BudgetSync.todayISO())) / 7);
+  var left = BudgetSync.leftOf(budget);
+  var msg = diff > 5 ? ['warn', 'Spending is ahead of the calendar: more of the budget is used than time has passed.']
+    : diff < -5 ? ['ok', 'Spending is behind the calendar: there is room to spare.']
+    : ['ok', 'On pace: about as much of the budget is used as time has passed.'];
+  var wrap = el('div', { className: 'pace' }, [
+    el('h2', { text: 'Money vs time' }),
+    el('div', { className: 'row' }, [el('div', { className: 'lab' }, [el('span', { text: 'Time passed' }), el('b', { text: timePct + '%' })]), ovBar(timePct, 'faint')]),
+    el('div', { className: 'row' }, [el('div', { className: 'lab' }, [el('span', { text: 'Budget used' }), el('b', { text: moneyPct + '%' })]), ovBar(moneyPct, moneyPct > 100 ? 'over' : (diff > 5 ? 'warn' : ''))]),
+    el('div', { className: 'msg ' + msg[0], text: msg[1] })
+  ]);
+  if (days > 0) {
+    wrap.appendChild(el('p', { className: 'week', text: left > 0
+      ? 'About ' + money(left / weeks) + ' per week left to spend until ' + BudgetSync.formatDate(end) + '.'
+      : 'The budget is fully used with ' + days + (days === 1 ? ' day' : ' days') + ' left.' }));
+  }
+  pace.appendChild(wrap);
+  updateCategoryHint();
+}
+
+function updateCategoryHint() {
+  var hint = document.getElementById('exp-cat-hint');
+  var sel = document.getElementById('exp-category');
+  if (!hint || !sel || !currentBudget) return;
+  var v = sel.value;
+  hint.textContent = '';
+  if (!v || v === BudgetSync.UNPLANNED) return;
+  var linked = BudgetSync.resolvePlannedCategory(v, currentBudget);
+  if (!linked) return;
+  var row = BudgetSync.plannedTracking(currentBudget).categories.filter(function (c) { return String(c.id) === String(linked.id); })[0];
+  if (!row || row.status === 'none') return;
+  hint.textContent = row.left >= 0 ? BudgetSync.formatMoney(row.left) + ' left in this category' : 'Already over plan by ' + BudgetSync.formatMoney(-row.left);
+}
+
+/* ---------- Reports: options, preview, CSV, close-out (20261212g) ---------- */
+var rp = { sec: { highlights: true, plan: true, bycat: true, list: true, sign: false }, range: 'all', sort: 'date', printed: false, checked: false };
+var MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+function rpMonthLabel(ym) { return MONTH_NAMES[parseInt(ym.slice(5, 7), 10) - 1] + ' ' + ym.slice(0, 4); }
+
+function rpFillRange(budget) {
+  var sel = document.getElementById('rp-range');
+  var months = {};
+  (budget.e || []).forEach(function (x) { if (x.date) months[String(x.date).slice(0, 7)] = true; });
+  var keys = Object.keys(months).sort().reverse();
+  if (rp.range !== 'all' && !months[rp.range]) rp.range = 'all';
+  sel.textContent = '';
+  sel.appendChild(el('option', { value: 'all', text: 'The whole period' }));
+  keys.forEach(function (k) { sel.appendChild(el('option', { value: k, text: rpMonthLabel(k) })); });
+  sel.value = rp.range;
+}
+
+function rpExpenses(budget) {
+  return BudgetSync.sortExpenses(budget.e).filter(function (x) { return rp.range === 'all' || String(x.date).slice(0, 7) === rp.range; });
+}
+
+function rpSorted(list) {
+  var out = list.slice();
+  if (rp.sort === 'cat') out.sort(function (a, b) { return String(a.cat || '').localeCompare(String(b.cat || '')) || (a.date < b.date ? 1 : -1); });
+  else if (rp.sort === 'by') out.sort(function (a, b) { return String(a.by || '').localeCompare(String(b.by || '')) || (a.date < b.date ? 1 : -1); });
+  return out;
+}
+
+function rpSteps() {
+  var s1 = document.getElementById('st1'), s2 = document.getElementById('st2'), s3 = document.getElementById('st3');
+  s1.classList.toggle('done', rp.printed);
+  text(document.getElementById('st1t'), rp.printed ? 'Done. Keep the PDF with your office records.' : 'Press Print / Save as PDF above.');
+  s2.classList.toggle('done', rp.checked);
+  document.getElementById('st2c').checked = rp.checked;
+  s3.classList.remove('done');
+  document.getElementById('confirm-reset-btn').disabled = !(canWrite && rp.printed && rp.checked);
+}
+
+function rpTable(headers, bodyRows, footRow, cls) {
+  var parts = [el('thead', null, [el('tr', null, headers.map(function (h) {
+    return el('th', { className: h.num ? 'num' : '', text: h.t });
+  }))]), el('tbody', null, bodyRows)];
+  if (footRow) parts.push(el('tfoot', null, [footRow]));
+  return el('table', cls ? { className: cls } : null, parts);
+}
+
 function renderReport(budget) {
   var reportEl = document.getElementById('report');
   reportEl.textContent = '';
@@ -1276,16 +1431,19 @@ function renderReport(budget) {
     reportEl.appendChild(el('p', { className: 'empty', text: 'No budget is set up on this board yet.' }));
     return;
   }
-  var spent = BudgetSync.spentOf(budget);
-  var left = BudgetSync.leftOf(budget);
-  var starting = BudgetSync.startingSpentOf(budget);
-  var logged = BudgetSync.loggedSpentOf(budget);
+  rpFillRange(budget);
+  text(document.getElementById('rp-close-sub'), 'A new biennium starts ' + BudgetSync.formatDate(BudgetSync.nextBienniumStart(budget.p || BudgetSync.currentBienniumStart())) + '. Do these in order. The reset clears expenses and spending, and keeps every category.');
+  rpSteps();
+  var money = moneyReport;
+  var spent = BudgetSync.spentOf(budget), left = BudgetSync.leftOf(budget);
   var pct = BudgetSync.percentRemaining(budget);
-  var generated = generatedStamp();
   var today = BudgetSync.todayISO();
   var periodStart = budget.p || BudgetSync.currentBienniumStart();
-  var expenses = BudgetSync.sortExpenses(budget.e).slice().reverse();
-  var cats = BudgetSync.categoryTotals(budget);
+  var track = BudgetSync.plannedTracking(budget);
+  var list = rpExpenses(budget);
+  var rangeBudget = Object.assign({}, budget, { e: list });
+  var rangeTxt = rp.range === 'all' ? 'the whole period' : rpMonthLabel(rp.range);
+  var listTotal = list.reduce(function (a, x) { return a + (Number(x.amount) || 0); }, 0);
   document.title = 'AD35 Office Budget Report — ' + longDate(today);
 
   reportEl.appendChild(el('header', { className: 'letterhead' }, [
@@ -1294,123 +1452,175 @@ function renderReport(budget) {
     el('p', { className: 'title', text: 'Office Budget' })
   ]));
   reportEl.appendChild(el('dl', { className: 'meta' }, [
-    el('dt', { text: 'Session period' }),
-    el('dd', { text: longDate(periodStart) + ' – ' + longDate(today) }),
-    el('dt', { text: 'Generated' }),
-    el('dd', { text: generated })
+    el('dt', { text: 'Session period' }), el('dd', { text: longDate(periodStart) + ' – ' + longDate(today) }),
+    el('dt', { text: 'Generated' }), el('dd', { text: generatedStamp() })
   ]));
   reportEl.appendChild(el('h2', { text: 'Budget summary' }));
   reportEl.appendChild(el('table', { className: 'totals' }, [el('tbody', null, [
-    el('tr', null, [el('th', { text: 'Biennium budget' }), el('td', { className: 'num', text: moneyReport(budget.t) })]),
-    el('tr', null, [el('th', { text: 'Already spent' }), el('td', { className: 'num', text: moneyReport(BudgetSync.effectiveStartingOf(budget)) })]),
-    el('tr', null, [el('th', { text: 'Expenses logged this period' }), el('td', { className: 'num', text: moneyReport(logged) })]),
-    el('tr', { className: 'grand' }, [el('th', { text: 'Total spent' }), el('td', { className: 'num', text: moneyReport(spent) })]),
-    el('tr', { className: 'grand' }, [el('th', { text: 'Total remaining' }), el('td', { className: 'num', text: moneyReport(left) })]),
+    el('tr', null, [el('th', { text: 'Biennium budget' }), el('td', { className: 'num', text: money(budget.t) })]),
+    el('tr', null, [el('th', { text: 'Already spent' }), el('td', { className: 'num', text: money(BudgetSync.effectiveStartingOf(budget)) })]),
+    el('tr', null, [el('th', { text: 'Expenses logged this period' }), el('td', { className: 'num', text: money(BudgetSync.loggedSpentOf(budget)) })]),
+    el('tr', { className: 'grand' }, [el('th', { text: 'Total spent' }), el('td', { className: 'num', text: money(spent) })]),
+    el('tr', { className: 'grand' }, [el('th', { text: 'Total remaining' }), el('td', { className: 'num', text: money(left) })]),
     el('tr', null, [el('th', { text: 'Percent remaining' }), el('td', { className: 'num', text: pct + '%' })])
   ])]));
 
-  var track = BudgetSync.plannedTracking(budget);
-  if (track.categories.length) {
-    reportEl.appendChild(el('h2', { text: 'Planned vs spent' }));
-    var planBody = el('tbody');
-    track.categories.forEach(function (row) {
-      planBody.appendChild(el('tr', null, [
-        el('td', { text: row.groupName ? (row.groupName + ' — ' + row.name) : row.name }),
-        el('td', { className: 'num', text: moneyReport(row.planned) }),
-        el('td', { className: 'num', text: moneyReport(row.spent) }),
-        el('td', { className: 'num' + (row.status !== 'none' && row.left < 0 ? ' is-over' : ''), text: row.status === 'none' ? '—' : moneyReport(row.left) })
+  if (rp.sec.highlights) {
+    reportEl.appendChild(el('h2', { text: 'Highlights' }));
+    var overs = track.categories.filter(function (c) { return c.status === 'over'; });
+    if (overs.length) {
+      reportEl.appendChild(el('p', { className: 'callout' }, [
+        el('b', { text: overs.length + (overs.length === 1 ? ' category finished over plan: ' : ' categories finished over plan: ') }),
+        document.createTextNode(overs.map(function (c) { return c.name + ' (' + money(c.spent - c.planned) + ')'; }).join(', '))
       ]));
-    });
-    if (track.unplannedSpent) {
-      planBody.appendChild(el('tr', null, [
-        el('td', { text: 'Unplanned / unitemized' }),
-        el('td', { className: 'num', text: moneyReport(0) }),
-        el('td', { className: 'num', text: moneyReport(track.unplannedSpent) }),
-        el('td', { className: 'num', text: '—' })
-      ]));
-    }
-    reportEl.appendChild(el('table', { className: 'plan-table' }, [
-      el('thead', null, [el('tr', null, [el('th', { text: 'Category' }), el('th', { className: 'num', text: 'Planned' }), el('th', { className: 'num', text: 'Spent' }), el('th', { className: 'num', text: 'Left' })])]),
-      planBody,
-      el('tfoot', null, [el('tr', null, [
-        el('td', { text: 'Total' }),
-        el('td', { className: 'num', text: moneyReport(track.totalPlanned) }),
-        el('td', { className: 'num', text: moneyReport(spent) }),
-        el('td', { className: 'num', text: '' })
-      ])])
-    ]));
-    var planNote = 'Spent amounts include any amounts carried in for a category plus expenses logged this period. The already-spent total from the state report (' + moneyReport(starting) + ') is not added a second time.';
-    if (track.unitemized) planNote += ' The ' + moneyReport(track.unitemized) + ' gap between that already-spent total and the amounts carried in by category is listed as Other / unitemized.';
-    if (track.overPlanned) planNote += ' Planned categories exceed the biennium budget by ' + moneyReport(Math.abs(track.unallocated)) + '.';
-    reportEl.appendChild(el('p', { className: 'note', text: planNote }));
-  } else {
-    reportEl.appendChild(el('h2', { text: 'Totals by category' }));
-    if (!cats.length) {
-      reportEl.appendChild(el('p', { className: 'empty', text: 'No categorized expenses were logged this period. The already-spent amount from the state report is a total only and is not broken down by category.' }));
     } else {
-      var catBody = el('tbody');
-      cats.forEach(function (row) {
-        catBody.appendChild(el('tr', null, [el('td', { text: row.label }), el('td', { className: 'num', text: moneyReport(row.amount) })]));
-      });
-      reportEl.appendChild(el('table', null, [
-        el('thead', null, [el('tr', null, [el('th', { text: 'Category' }), el('th', { className: 'num', text: 'Amount' })])]),
-        catBody,
-        el('tfoot', null, [el('tr', null, [el('td', { text: 'Logged expenses total' }), el('td', { className: 'num', text: moneyReport(logged) })])])
-      ]));
-      reportEl.appendChild(el('p', { className: 'note', text: 'Category totals are for expenses logged in Budget Sync this period. They do not include the already-spent amount carried in from the state report (' + moneyReport(starting) + ').' }));
+      reportEl.appendChild(el('p', { className: 'callout blue', text: 'No planned category is over its planned amount.' }));
+    }
+    if (track.categories.length) {
+      reportEl.appendChild(el('p', { className: 'callout blue', text: 'Planned categories add up to ' + money(track.totalPlanned) + ' of the ' + money(budget.t) + ' biennium budget.' +
+        (track.overPlanned ? ' That is ' + money(Math.abs(track.unallocated)) + ' more than the budget.' : ' ' + money(track.unallocated) + ' was not planned.') }));
+    }
+    if (track.unplannedSpent > 0) {
+      reportEl.appendChild(el('p', { className: 'callout amber', text: money(track.unplannedSpent) + ' of spending is not assigned to a planned category.' }));
     }
   }
 
-  reportEl.appendChild(el('h2', { text: 'Expense list' }));
-  if (!expenses.length) {
-    reportEl.appendChild(el('p', { className: 'empty', text: 'No expenses were logged this period.' }));
-  } else {
-    var expBody = el('tbody');
-    expenses.forEach(function (item) {
-      expBody.appendChild(el('tr', null, [
-        el('td', { text: BudgetSync.formatDate(item.date) }),
-        el('td', { text: item.desc || '' }),
-        el('td', { text: item.cat || '' }),
-        el('td', { className: 'num', text: moneyReport(item.amount) }),
-        el('td', { text: item.by || '' })
-      ]));
-    });
-    reportEl.appendChild(el('table', null, [
-      el('thead', null, [el('tr', null, [el('th', { text: 'Date' }), el('th', { text: 'Description' }), el('th', { text: 'Category' }), el('th', { className: 'num', text: 'Amount' }), el('th', { text: 'Entered by' })])]),
-      expBody,
-      el('tfoot', null, [el('tr', null, [el('td', { text: 'Total' }), el('td', { text: '' }), el('td', { text: '' }), el('td', { className: 'num', text: moneyReport(logged) }), el('td', { text: '' })])])
-    ]));
+  if (rp.sec.plan) {
+    if (track.categories.length) {
+      reportEl.appendChild(el('h2', { text: 'Planned vs spent' }));
+      var body = [], order = [], groups = {};
+      track.categories.forEach(function (c) {
+        var k = c.groupName || '';
+        if (!groups[k]) { groups[k] = []; order.push(k); }
+        groups[k].push(c);
+      });
+      order.sort(function (a, b) { return (a === '') - (b === ''); });
+      order.forEach(function (k) {
+        var cs = groups[k], p = 0, s = 0;
+        cs.forEach(function (c) { p += c.planned; s += c.spent; });
+        if (k !== '' || order.length > 1) {
+          body.push(el('tr', { className: 'grp' }, [el('td', { text: k || 'No group' }), el('td', { className: 'num', text: money(p) }), el('td', { className: 'num', text: money(s) }), el('td', { className: 'num' + (p - s < 0 ? ' is-over' : ''), text: money(p - s) })]));
+        }
+        cs.forEach(function (c) {
+          var isOver = c.status === 'over';
+          var nameCell = el('td', { text: c.name });
+          if (isOver) nameCell.appendChild(el('span', { className: 'tag', text: 'Over' }));
+          body.push(el('tr', null, [nameCell, el('td', { className: 'num', text: money(c.planned) }), el('td', { className: 'num', text: money(c.spent) }),
+            el('td', { className: 'num' + (isOver ? ' is-over' : ''), text: c.status === 'none' ? '—' : money(c.left) })]));
+        });
+      });
+      if (track.unplannedSpent) {
+        body.push(el('tr', null, [el('td', { text: 'Unplanned / unitemized' }), el('td', { className: 'num', text: money(0) }), el('td', { className: 'num', text: money(track.unplannedSpent) }), el('td', { className: 'num', text: '—' })]));
+      }
+      reportEl.appendChild(rpTable([{ t: 'Category' }, { t: 'Planned', num: 1 }, { t: 'Spent', num: 1 }, { t: 'Left', num: 1 }], body,
+        el('tr', null, [el('td', { text: 'Total' }), el('td', { className: 'num', text: money(track.totalPlanned) }), el('td', { className: 'num', text: money(spent) }), el('td', { className: 'num', text: '' })]), 'plan-table'));
+      var planNote = 'Spent amounts include any amounts carried in for a category plus expenses logged this period.';
+      if (track.unitemized) planNote += ' The ' + money(track.unitemized) + ' gap between the already-spent total from the state report and the amounts carried in by category is listed as unitemized.';
+      if (track.overPlanned) planNote += ' Planned categories exceed the biennium budget by ' + money(Math.abs(track.unallocated)) + '.';
+      reportEl.appendChild(el('p', { className: 'note', text: planNote }));
+    }
   }
-  reportEl.appendChild(el('p', { className: 'note', text: 'Generated from Budget Sync on the Callahan Office board. This is an office record of the biennium budget and expenses logged in Trello as of ' + generated + '.' }));
+
+  if (rp.sec.bycat) {
+    reportEl.appendChild(el('h2', { text: 'Expenses by category' }));
+    var bc = BudgetSync.expensesByCategory(rangeBudget);
+    if (!bc.rows.length) {
+      reportEl.appendChild(el('p', { className: 'empty', text: 'No expenses were logged in ' + rangeTxt + '.' }));
+    } else {
+      reportEl.appendChild(el('p', { className: 'note', text: 'Expenses logged in ' + rangeTxt + '.' }));
+      reportEl.appendChild(rpTable([{ t: 'Category' }, { t: 'Expenses', num: 1 }, { t: 'Total', num: 1 }],
+        bc.rows.map(function (r) { return el('tr', null, [el('td', { text: r.label }), el('td', { className: 'num', text: String(r.count) }), el('td', { className: 'num', text: money(r.amount) })]); }),
+        el('tr', null, [el('td', { text: 'Total' }), el('td', { className: 'num', text: String(bc.count) }), el('td', { className: 'num', text: money(bc.total) })])));
+    }
+  }
+
+  if (rp.sec.list) {
+    reportEl.appendChild(el('h2', { text: 'Expense list' }));
+    if (!list.length) {
+      reportEl.appendChild(el('p', { className: 'empty', text: 'No expenses were logged in ' + rangeTxt + '.' }));
+    } else {
+      reportEl.appendChild(rpTable([{ t: 'Date' }, { t: 'Description' }, { t: 'Category' }, { t: 'Amount', num: 1 }, { t: 'Entered by' }],
+        rpSorted(list).map(function (x) {
+          return el('tr', null, [el('td', { text: BudgetSync.formatDate(x.date) }), el('td', { text: x.desc || '' }), el('td', { text: x.cat || '' }), el('td', { className: 'num', text: money(x.amount) }), el('td', { text: x.by || '' })]);
+        }),
+        el('tr', null, [el('td', { text: 'Total' }), el('td', { text: '' }), el('td', { text: '' }), el('td', { className: 'num', text: money(listTotal) }), el('td', { text: '' })])));
+    }
+  }
+
+  if (rp.sec.sign) {
+    reportEl.appendChild(el('div', { className: 'signline' }, [el('div', { text: 'Reviewed by' }), el('div', { text: 'Date' })]));
+  }
+  reportEl.appendChild(el('p', { className: 'note', text: 'Generated from Budget Sync on the Callahan Office board. This is an office record of the biennium budget and expenses logged in Trello as of ' + longDate(today) + '.' }));
 }
 
-document.getElementById('back-btn').addEventListener('click', function () {
-  document.title = 'Office Budget';
-  showSection('overview');
+function csvCell(v) {
+  var s = String(v == null ? '' : v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;   /* stop spreadsheet formulas */
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+
+document.getElementById('csv-btn').addEventListener('click', function () {
+  if (!currentBudget) return;
+  var errBox = document.getElementById('report-error');
+  try {
+    var rows = [['Date', 'Description', 'Category', 'Amount', 'Entered by']];
+    rpSorted(rpExpenses(currentBudget)).forEach(function (x) {
+      rows.push([x.date, x.desc || '', x.cat || '', Number(x.amount || 0).toFixed(2), x.by || '']);
+    });
+    var csv = rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n');
+    var blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'AD35-office-budget-expenses.csv';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    BudgetSync.showError(errBox, '');
+  } catch (e) {
+    BudgetSync.showError(errBox, 'Could not make the spreadsheet file here. Try opening the budget in its own browser tab.');
+  }
+});
+
+document.getElementById('section-reports').addEventListener('change', function (e) {
+  var t = e.target;
+  if (t.matches('[data-sec]')) { rp.sec[t.getAttribute('data-sec')] = t.checked; renderReport(currentBudget); }
+  else if (t.id === 'rp-range') { rp.range = t.value; renderReport(currentBudget); }
+  else if (t.id === 'rp-sort') { rp.sort = t.value; renderReport(currentBudget); }
+  else if (t.id === 'st2c') { rp.checked = t.checked; rpSteps(); }
 });
 
 document.getElementById('print-btn').addEventListener('click', function () {
   window.print();
+  rp.printed = true;
+  rpSteps();
 });
 
 document.getElementById('confirm-reset-btn').addEventListener('click', function () {
-  if (!currentBudget) return;
+  if (!currentBudget || !canWrite) return;
+  var btn = this;
   var start = BudgetSync.periodStartForReset(currentBudget);
-  var ok = window.confirm(
-    'I\'ve saved the report, reset for next session?\n\nThis will clear all expenses, per-category spent and carried-in amounts, the already-spent total, and unitemized amounts. The biennium budget goes back to $25,000, and the next period starts on ' +
-    BudgetSync.formatDate(start) + '. Every category the office has made is kept — names, groups, and planned amounts. A reset never deletes categories. This cannot be undone.'
-  );
-  if (!ok) return;
-  if (isBusy(document.getElementById('confirm-reset-btn'))) return;
-  withDots(document.getElementById('confirm-reset-btn'), store.save(BudgetSync.startNewPeriod(currentBudget)).then(function () {
-    resetExpenseForm();
-    ppReset();
-    document.title = 'Office Budget';
-    showSection('overview');
-    return refresh();
-  }).catch(function (e) {
-    BudgetSync.showError(document.getElementById('report-error'), errText(e, 'Could not reset the budget. Please try again.'));
-  }));
+  var ul = el('ul', { className: 'pp-list' }, [
+    el('li', { text: 'Clears all logged expenses and the already-spent total' }),
+    el('li', { text: 'Clears spending carried in on each category' }),
+    el('li', { text: 'Keeps every category, group and planned amount, and the biennium budget' })
+  ]);
+  ppDialog('Reset for next session?', 'This starts the new period on ' + BudgetSync.formatDate(start) + '. It cannot be undone.', [ul], [
+    { t: 'Cancel' },
+    { t: 'Reset now', primary: true, fn: function () {
+      if (isBusy(btn)) return '';
+      withDots(btn, store.save(BudgetSync.startNewPeriod(currentBudget)).then(function () {
+        rp.printed = false; rp.checked = false;
+        resetExpenseForm();
+        ppReset();
+        document.title = 'Office Budget';
+        showSection('overview');
+        return refresh();
+      }).catch(function (e) {
+        BudgetSync.showError(document.getElementById('report-error'), errText(e, 'Could not reset the budget. Please try again.'));
+      }));
+      return '';
+    } }
+  ]);
 });
 
 document.getElementById('remove-btn').addEventListener('click', function () {
