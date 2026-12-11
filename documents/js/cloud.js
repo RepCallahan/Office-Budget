@@ -36,7 +36,8 @@
   var CF_RE = /^https:\/\/office-hub-api\.[a-z0-9-]+\.workers\.dev$/;
   var ROUTE_KEY = 'officeHubRoute';
   function route() {
-    try { var r = JSON.parse((root.localStorage && root.localStorage.getItem(ROUTE_KEY)) || 'null'); return r && (r.m === 'live' || r.m === 'reads') ? r.m : ''; } catch (e) { return ''; }
+    /* v39 CFFirst: with no route note yet, the Cloudflare link is used first (as if the office said "live"). A note still wins; reads still fall back once to the Google link. */
+    try { var r = JSON.parse((root.localStorage && root.localStorage.getItem(ROUTE_KEY)) || 'null'); return r && (r.m === 'live' || r.m === 'reads') ? r.m : 'live'; } catch (e) { return 'live'; }
   }
   function noteRoute(data) {
     if (!data || !data.route || typeof data.route.m !== 'string') return;
