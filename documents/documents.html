@@ -4,8 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Office Hub</title>
-    <link rel="stylesheet" href="./css/app.css?v=20261212b">
-    <link rel="stylesheet" href="./css/timeoff.css?v=20261212b">
+    <link rel="stylesheet" href="./css/app.css?v=20261212c">
+    <link rel="stylesheet" href="./css/timeoff.css?v=20261212c">
     <style>
       /* Loading screen: inline so it paints before any script or stylesheet loads. */
       #app-loader { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; background: var(--bg, #f4f6f9); transition: opacity .35s ease; font-family: ui-sans-serif, Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif; }
@@ -22,13 +22,13 @@
   </head>
   <body>
     <div id="app-loader" role="status" aria-live="polite">
-      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261212b" width="88" height="88" alt=""></div>
+      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261212c" width="88" height="88" alt=""></div>
       <p class="loader-text">Loading Office Hub…</p>
     </div>
     <div id="app">
       <aside class="sidebar" aria-label="Sections">
         <div class="sidebar-brand">
-          <img class="sidebar-logo" src="./img/wi-seal.png?v=20261212b" width="192" height="200" alt="Wisconsin state seal">
+          <img class="sidebar-logo" src="./img/wi-seal.png?v=20261212c" width="192" height="200" alt="Wisconsin state seal">
           <span class="sidebar-title">Rep. Callahan<span class="sidebar-break"></span> Office Hub</span>
         </div>
         <nav class="sidebar-nav">
@@ -222,12 +222,9 @@
             <p class="red-note" id="storage-card-note">Extra storage cards must stay in an open list on the board (collapse the list if you like). Never archive the list or the cards: Power-Ups cannot see archived cards, and your documents would seem to disappear. Never delete them.</p>
           </div>
           <div class="card" data-admin-only>
-            <h2>Google storage</h2>
-            <p class="muted" id="cloud-status"></p>
-            <form id="cloud-form" class="cloud-form" autocomplete="off" hidden>
-              <div class="field"><label for="cloud-url">Apps Script link</label><input id="cloud-url" type="text" placeholder="https://script.google.com/macros/s/…/exec" autocapitalize="off" spellcheck="false"></div>
-              <button type="submit" class="primary">Save link</button>
-            </form>
+            <h2>App information</h2>
+            <p class="muted" id="app-version">Version 42 (20261212c)</p>
+            <p class="muted" id="app-refresh">Last refresh: not yet</p>
             <div id="cloud-error" class="error" role="alert"></div>
           </div>
           <div class="card" data-admin-only>
@@ -243,7 +240,7 @@
           </div>
           <div class="card" data-admin-only>
             <h2>About</h2>
-            <p class="muted" id="about-text">Documents live on Google Drive. This app only keeps the titles, links, signatures, and announcements. Staff see only their own signature and acknowledgements. That is hidden from view, not encrypted.</p>
+            <p class="muted" id="about-text">Documents open from their shared Drive links. This app keeps the titles, links, signatures, and announcements. Staff see only their own signature and acknowledgements. That is hidden from view, not encrypted.</p>
             <p class="muted">Version <span id="ver"></span></p>
           </div>
           <div class="card demo-removal-card" id="demo-removal-card" hidden>
@@ -280,7 +277,7 @@
       <form class="dialog" id="doc-form" autocomplete="off">
         <h2 id="form-title">Add document</h2>
         <div class="field"><label for="f-title">Title</label><input id="f-title" type="text" maxlength="80" required placeholder="e.g. Office Policy Handbook"></div>
-        <div class="field"><label for="f-url">Google Drive link</label><input id="f-url" type="text" maxlength="300" required placeholder="https://drive.google.com/..." inputmode="url"><p class="muted small-note">Drive files open inside Office Hub. Share them so Anyone with the link can view (or staff must be signed into a Google account with access).</p></div>
+        <div class="field"><label for="f-url">Drive link</label><input id="f-url" type="text" maxlength="300" required placeholder="Paste the share link" inputmode="url"><p class="muted small-note">Drive files open inside Office Hub. Share them so Anyone with the link can view.</p></div>
         <div class="field"><label for="f-desc">Description <span class="opt">(optional)</span></label><input id="f-desc" type="text" maxlength="140" placeholder="One short line"></div>
         <div class="field"><label for="f-cat">Category <span class="opt">(optional)</span></label><select id="f-cat"></select></div>
         <label class="check"><input type="checkbox" id="f-sign"> <span>Staff must sign</span></label>
@@ -336,7 +333,7 @@
         <h2 id="bull-form-title">Post announcement</h2>
         <div class="field"><label for="b-title">Title</label><input id="b-title" type="text" maxlength="80" required placeholder="e.g. Office closed Friday"></div>
         <div class="field"><label for="b-msg">Message</label><textarea id="b-msg" maxlength="400" required rows="5" placeholder="What should staff know?"></textarea></div>
-        <div class="field"><label for="b-url">Link <span class="opt">(optional — shown as “Click here”)</span></label><input id="b-url" type="text" maxlength="300" placeholder="https://docs.google.com/forms/..." inputmode="url"></div>
+        <div class="field"><label for="b-url">Link <span class="opt">(optional — shown as “Click here”)</span></label><input id="b-url" type="text" maxlength="300" placeholder="https://..." inputmode="url"></div>
         <div class="field" id="b-sched-wrap">
           <label>Schedule <span class="opt">(optional — leave blank to post now)</span></label>
           <div class="sched-row">
@@ -397,7 +394,7 @@
         <div class="field"><label for="tk-note">Note <span class="opt">(optional)</span></label><textarea id="tk-note" maxlength="600" rows="3" placeholder="Any details they need"></textarea></div>
         <div class="field-row">
           <div class="field"><label for="tk-due">Due date <span class="opt">(optional)</span></label><input id="tk-due" type="date"></div>
-          <div class="field"><label for="tk-url">Link <span class="opt">(optional)</span></label><input id="tk-url" type="text" maxlength="300" inputmode="url" placeholder="https://docs.google.com/forms/..."></div>
+          <div class="field"><label for="tk-url">Link <span class="opt">(optional)</span></label><input id="tk-url" type="text" maxlength="300" inputmode="url" placeholder="https://..."></div>
         </div>
         <div class="field"><label>Assign to</label><div class="tk-people" id="tk-people"></div></div>
         <div id="task-form-error" class="error" role="alert"></div>
@@ -441,9 +438,9 @@
 
     <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 
-    <script src="./js/cloud.js?v=20261212b"></script>
-    <script src="./js/docs.js?v=20261212b"></script>
-    <script src="./js/timeoff.js?v=20261212b"></script>
-    <script src="./js/app.js?v=20261212b"></script>
+    <script src="./js/cloud.js?v=20261212c"></script>
+    <script src="./js/docs.js?v=20261212c"></script>
+    <script src="./js/timeoff.js?v=20261212c"></script>
+    <script src="./js/app.js?v=20261212c"></script>
   </body>
 </html>

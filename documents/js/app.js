@@ -396,11 +396,11 @@ function renderBanners() {
   var cap = Docs.capacity(state);
   var ban = $('banner');
   if (state.cloudError) {
-    showBanner('Office Hub could not move to Google storage yet, so it is still using Trello and works as before. ' + Docs.saveErrorMessage(state.cloudError));
+    showBanner('Office Hub could not move to office storage yet, so it is still using Trello and works as before. ' + Docs.saveErrorMessage(state.cloudError));
     if (ban) ban.className = 'banner is-full';
   } else if (state.missing > 0) showBanner(Docs.missingMessage());
   else if (cap.full) showBanner(Docs.needCardMessage(cap.nextTitle));
-  else if (cap.warn && cap.google) showBanner('Google storage is ' + cap.percent + '% full. Room for about ' + cap.roomFor + ' more items.');
+  else if (cap.warn && cap.google) showBanner('Office storage is ' + cap.percent + '% full. Room for about ' + cap.roomFor + ' more items.');
   else if (cap.warn) showBanner('Storage is ' + cap.percent + '% full. Soon you will need to add a card named “' + cap.nextTitle + '” to an open list (never archived).');
   else showBanner('');
 }
@@ -424,16 +424,11 @@ function renderSettings() {
   }
   if ($('storage-card-note')) $('storage-card-note').hidden = google;
   text($('ver'), Docs.ASSET_VERSION);
-  if ($('cloud-status')) {
-    text($('cloud-status'), google
-      ? 'Documents, signatures, and announcements are stored in Google.'
-      : 'Data is still on Trello. If you have already opened Office Budget on this computer, Office Hub will pick up the script link and move by itself. Otherwise paste the same Apps Script link (the Webhook URL from Office Budget’s Settings) and click Save link.');
-  }
-  if ($('cloud-form')) $('cloud-form').hidden = google || !canWrite;
+  if (window.OfficeCloud && OfficeCloud.showInfo) OfficeCloud.showInfo('Version 42 (' + Docs.ASSET_VERSION + ')');   // v42: App information box
   if ($('about-text')) {
     text($('about-text'), google
-      ? 'Documents live on Google Drive. Titles, links, signatures, and announcements are stored in Google, in the Office Budget Email script, and only people with access to this board can open them. Staff see only their own signature and acknowledgements. That is hidden from view, not encrypted.'
-      : 'Documents live on Google Drive. This app only keeps the titles, links, signatures, and announcements, and stores them on this Trello board. Staff see only their own signature and acknowledgements. That is hidden from view, not encrypted: someone technical with board access could read the raw Trello data.');
+      ? 'Documents open from their shared Drive links. Titles, links, signatures, and announcements are kept in office storage, and only people with access to this board can open them. Staff see only their own signature and acknowledgements. That is hidden from view, not encrypted.'
+      : 'Documents open from their shared Drive links. This app only keeps the titles, links, signatures, and announcements, and stores them on this Trello board. Staff see only their own signature and acknowledgements. That is hidden from view, not encrypted: someone technical with board access could read the raw Trello data.');
   }
 
   var actions = $('admin-actions');
@@ -927,7 +922,7 @@ function renderAll() { renderList(); renderAnnouncements(); renderOverviewAnn();
 /* v17: the to-do list is generated, not typed by staff. It lists documents the member must sign, live
    announcements they still need to acknowledge, and to-dos an admin assigned to them. Sign/acknowledge items
    check off on their own; an assigned to-do is checked off by the person it is assigned to.
-   Assigned to-dos are office-wide and saved with the Time Off data in the Hub's Google storage. */
+   Assigned to-dos are office-wide and saved with the Time Off data in the Hub's office storage. */
 var taskEditId = null;
 function tasks() { return (window.OfficeTimeOff && window.OfficeTimeOff.tasks) ? window.OfficeTimeOff.tasks() : []; }
 function tasksSave(a) {
@@ -1274,7 +1269,7 @@ function askDelete(id) {
   confirmKind = 'doc';
   deleteId = id;
   text($('confirm-title'), 'Delete this document?');
-  text($('confirm-text'), '“' + d.title + '” will be removed for everyone on this board' + (Docs.hasSigs(state.records, id) ? ', along with all of its signatures and signature history' : '') + '. The file in Google Drive is not touched. This cannot be undone.');
+  text($('confirm-text'), '“' + d.title + '” will be removed for everyone on this board' + (Docs.hasSigs(state.records, id) ? ', along with all of its signatures and signature history' : '') + '. The linked file itself is not touched. This cannot be undone.');
   $('confirm-overlay').hidden = false;
 }
 
@@ -1712,7 +1707,7 @@ function announcementEl(b) {
 }
 
 
-$('cloud-form').addEventListener('submit', function (e) {
+if ($('cloud-form')) $('cloud-form').addEventListener('submit', function (e) {   // v42: the form is gone (office storage is set up automatically)
   e.preventDefault();
   text($('cloud-error'), '');
   var btn = submitBtn(e);
@@ -1723,7 +1718,7 @@ $('cloud-form').addEventListener('submit', function (e) {
     state = s;
     renderAll();
     renderSettings();
-    if (store.mode() === 'google') { $('cloud-url').value = ''; toast('Moved to Google'); }
+    if (store.mode() === 'google') { $('cloud-url').value = ''; toast('Moved to office storage'); }
     else if (store.error()) text($('cloud-error'), Docs.saveErrorMessage(store.error()));
   }).catch(function (err) {
     text($('cloud-error'), Docs.saveErrorMessage(err));
@@ -1824,7 +1819,7 @@ t.render(function () {
     renderAll();
     renderSidebarUser(); // signed-in member at the bottom of the sidebar
     if (BOOT && BOOT.to && BOOT.to.ok && window.OfficeTimeOff && window.OfficeTimeOff.prime) window.OfficeTimeOff.prime(BOOT.cfg, BOOT.to);
-    if (window.OfficeTimeOff) window.OfficeTimeOff.ready(); // Time Off: loads office-wide data from Google storage
+    if (window.OfficeTimeOff) window.OfficeTimeOff.ready(); // Time Off: loads office-wide data from office storage
     showSection((window.OfficeTimeOff && window.OfficeTimeOff.requestedSection()) || Docs.requestedSection());
     hideLoader();
     maybePromptStaffEmail();
