@@ -1,4 +1,12 @@
+## Cloudflare email posts (version 20261211b)
+
+Nothing changes on screen. Only `js/cloud.js` and `js/budget.js` changed (plus the version tags). Once the office's answers say Cloudflare holds Budget/Passwords, "Send update now" and the monthly snapshot post go straight to the Office Hub's Cloudflare link, and Cloudflare sends the Budget email (from office@repcalvincallahan.com, replies go to the legis address). Until then, and if the switch is rolled back, everything works exactly as before. An email post is never sent twice; if Cloudflare cannot be reached for a snapshot, it is tried once on the Google link.
+
 # Budget Sync — setup guide
+
+## Cloudflare (version 20261211a)
+
+Nothing changes on screen. Only `js/cloud.js` is new (plus the version tags). When the office's answers say the data is now held by Cloudflare (Office Hub step 5), this app talks to the Office Hub's Cloudflare link directly instead of the Google script link. Until then it works exactly as before. If Cloudflare cannot be reached, a read is tried once through the Google link; a save is never sent twice. The link and key saved on the board are not changed, and the key never leaves the board and the office script (Cloudflare only keeps a fingerprint of it).
 
 This is a free, private Trello Power-Up for the Callahan Office board. It keeps the office **biennium budget** on the board itself, not on a card. You will see an **Office Budget** button in the board header. Click it to open a wide window with a green number for how much is left, a red number for how much has been spent, and the percent remaining.
 

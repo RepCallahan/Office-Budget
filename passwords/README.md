@@ -1,5 +1,9 @@
 # Office Passwords — setup
 
+## Cloudflare (version 20261211a)
+
+Nothing changes on screen. Only `js/cloud.js` is new (plus the version tags). When the office's answers say the data is now held by Cloudflare (Office Hub step 5), this app talks to the Office Hub's Cloudflare link directly instead of the Google script link. Until then it works exactly as before. If Cloudflare cannot be reached, a read is tried once through the Google link; a save is never sent twice. The link and key saved on the board are not changed, and the key never leaves the board and the office script (Cloudflare only keeps a fingerprint of it).
+
 A free, private Trello Power-Up. Adds an **Office Passwords** button (lock icon) to the board header that opens a full-screen window with all office logins. Anyone with access to the Trello board can see the logins (no master password, by design).
 
 ## Google storage (version 20261128c)

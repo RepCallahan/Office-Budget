@@ -27,6 +27,42 @@
   }
   function isScriptUrl(u) { return URL_RE.test(cleanUrl(u)); }
 
+  /* v20261211a BPRoute: once the office's answers carry "bpRoute" {m:'cf'}, Office Budget and Office Passwords requests to
+     the office's own Google link go to the Office Hub's Cloudflare link instead. No note (today) = exactly as before. Other
+     apps and other links are never redirected. If Cloudflare cannot be reached, a read (get/ping) is sent once to the Google
+     link (which hands it on); a save is never sent twice. The link and key saved on the board are not changed. */
+  var CF_URL = 'https://office-hub-api.calvin-callahan.workers.dev';
+  var GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbxSthFvNWw1clV3AuNNsz5hanqLs92ramgXwQsG9tfKDBylUPdqLhPX2wz-TiEJ0hmWbw/exec';
+  var CF_RE = /^https:\/\/office-hub-api\.[a-z0-9-]+\.workers\.dev$/;
+  var BP_ROUTE_KEY = 'officeBpRoute';
+  function bpRoute() {
+    try { var r = JSON.parse((root.localStorage && root.localStorage.getItem(BP_ROUTE_KEY)) || 'null'); return r && r.m === 'cf' ? 'cf' : ''; } catch (e) { return ''; }
+  }
+  function noteBpRoute(data) {
+    if (!data || !data.bpRoute || typeof data.bpRoute.m !== 'string') return;
+    try {
+      if (!root.localStorage) return;
+      if (data.bpRoute.m === 'cf') root.localStorage.setItem(BP_ROUTE_KEY, JSON.stringify({ m: 'cf', at: Date.now() }));
+      else root.localStorage.removeItem(BP_ROUTE_KEY);
+    } catch (e) {}
+  }
+  /* v20261211b BPMail: the Office Budget "Send update now" post and the monthly snapshot post go straight to the Cloudflare link once the route is cf
+     (same rules as above: only the office's own Google link, only the Budget posts). If Cloudflare cannot be reached, a snapshot (it only replaces the
+     last snapshot) is tried once on the Google link; an email post is never sent twice. */
+  function bpWebhookUrl(u, payload) {
+    u = cleanUrl(u);
+    if (bpRoute() !== 'cf' || u !== GOOGLE_URL || !CF_RE.test(CF_URL)) return u;
+    var m = payload && typeof payload.mode === 'string' ? payload.mode.toLowerCase() : '';
+    return (m === 'snapshot' || m === 'email') ? CF_URL : u;
+  }
+  function isBpRead(p) { return !!p && (p.a === 'get' || p.a === 'ping'); }
+  function bpUrlFor(u, payload) {
+    u = cleanUrl(u);
+    if (bpRoute() !== 'cf' || u !== GOOGLE_URL || !CF_RE.test(CF_URL)) return u;
+    if (!(payload && (payload.app === 'budget' || payload.app === 'passwords'))) return u;
+    return CF_URL;
+  }
+
   function makeErr(code, extra) {
     var err = new Error(code);
     err.code = code;
@@ -74,8 +110,12 @@
       init.signal = ctrl.signal;
       timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, opts.timeout || TIMEOUT_MS);
     }
+    var base = cleanUrl(url), target = opts.fetch ? base : bpUrlFor(base, payload);   // v20261211a BPRoute
     return Promise.resolve().then(function () {
-      return fetchImpl(cleanUrl(url), init);
+      return fetchImpl(target, init).then(null, function (e) {
+        if (target === base || (e && e.name === 'AbortError') || !isBpRead(payload)) throw e;
+        return fetchImpl(base, init);   // BPRoute: Cloudflare not reachable -> the Google link, once (reads only: never a double save)
+      });
     }).then(function (res) {
       return res.text();
     }, function () {
@@ -85,6 +125,7 @@
       var data;
       try { data = JSON.parse(txt); } catch (e) { throw makeErr('NOT_UPDATED'); }
       if (!data || typeof data !== 'object') throw makeErr('NOT_UPDATED');
+      noteBpRoute(data);   // v20261211a BPRoute
       if (!data.ok) throw makeErr(String(data.code || 'ERROR'), { rev: data.rev });
       return data;
     }, function (err) {
@@ -249,7 +290,8 @@
     request: request, ping: ping, claim: claim, get: get, put: put, commit: commit, clear: clear,
     parseConfig: parseConfig, isOn: isOn, getConfig: getConfig, setConfig: setConfig,
     getWithClaim: getWithClaim, connect: connect, changeUrl: changeUrl, errorMessage: errorMessage,
-    rememberUrl: rememberUrl, rememberedUrl: rememberedUrl
+    rememberUrl: rememberUrl, rememberedUrl: rememberedUrl,
+    bpUrlFor: bpUrlFor, bpRoute: bpRoute, noteBpRoute: noteBpRoute, bpWebhookUrl: bpWebhookUrl   // v20261211a BPRoute, v20261211b BPMail
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.OfficeCloud;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

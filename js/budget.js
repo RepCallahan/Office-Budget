@@ -61,7 +61,7 @@
 
   // Bump this when uploading a new copy to GitHub Pages so Trello and the
   // browser fetch fresh HTML, JS, CSS, and icons instead of a cached copy.
-  var ASSET_VERSION = '20261128d';
+  var ASSET_VERSION = '20261211b';
 
   function publicBaseUrl() {
     var path = window.location.pathname || '/';
@@ -1639,11 +1639,20 @@
   }
 
   function postWebhook(url, payload) {
-    return fetch(url, {
-      method: 'POST',
-      mode: 'no-cors',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify(payload)
+    function send(target) {
+      return fetch(target, {
+        method: 'POST',
+        mode: 'no-cors',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify(payload)
+      });
+    }
+    var lib = cloudLib();
+    var target = lib && lib.bpWebhookUrl ? lib.bpWebhookUrl(url, payload) : url;   // v20261211b: Cloudflare once the office route is cf
+    return send(target).catch(function (err) {
+      var snap = payload && String(payload.mode || '').toLowerCase() === 'snapshot';
+      if (target !== url && snap) return send(url);   // a snapshot only replaces the last one: safe to try once on the Google link
+      throw err;
     }).then(function () {
       return { ok: true };
     });
