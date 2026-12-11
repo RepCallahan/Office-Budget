@@ -2124,7 +2124,7 @@ openSign = function (id) {
   var on = V5.ok && !$('sign-overlay').hidden;
   $('s5-pad-wrap').hidden = !on;
   text($('s-name-label'), on ? 'Printed name' : 'Type your full name');
-  text($('s-note'), on ? 'Your drawn signature, printed name, date and time are saved with this version of the document, and a signed PDF copy goes to a locked Office Hub folder in Drive. You will be asked to sign again only if the office updates this document.' : 'Your signature is saved with today\'s date and time. You cannot undo it. You will be asked to sign again only if the office updates this document.');
+  text($('s-note'), on ? 'Your drawn signature, printed name, date and time are saved with this version of the document, and a signed copy is kept by the office. You will be asked to sign again only if the office updates this document.' : 'Your signature is saved with today\'s date and time. You cannot undo it. You will be asked to sign again only if the office updates this document.');
   text($('s-submit'), on ? 'Submit' : 'Sign');
   if (on) { if (!V5.pad) { V5.pad = v5SigPad($('s5-pad')); $('s5-pad').addEventListener('sigchange', function () { $('s5-hint').hidden = !V5.pad.empty(); }); $('s5-clear').addEventListener('click', function () { V5.pad.clear(); }); } V5.pad.size(); V5.pad.clear(); if (me && me.name) $('s-name').value = String(me.name).replace(/^(Rep\.|Sen\.)\s+/i, ''); }
 };
@@ -2157,6 +2157,12 @@ function v5MyCopy(d) {
 function v5File(docId, emp, v, btn) {
   withDots(btn, hv5('sig.file', { docId: docId, emp: emp || '', v: v || 0, kind: 'pdf' }).then(function (r) {
     if (!r || !r.ok) { toast('Could not open the signed copy.'); return; }
+    if (r.type === 'text/html') {   // v41: a signed record page (Cloudflare signing): shown in a new tab; downloaded if the browser blocks the tab
+      var hb = atob(r.b64), ha = new Uint8Array(hb.length); for (var hi = 0; hi < hb.length; hi++) ha[hi] = hb.charCodeAt(hi);
+      var hu = URL.createObjectURL(new Blob([ha], { type: 'text/html' })), hw = window.open(hu, '_blank');
+      if (hw) { setTimeout(function () { URL.revokeObjectURL(hu); }, 120000); return; }
+      URL.revokeObjectURL(hu);
+    }
     v5Download(r.name, r.b64, r.type);
   }));
 }
@@ -2176,7 +2182,7 @@ function v5OpenSigs(docId, title) {
   hv5('sig.list').then(function (r) {
     var d = r && r.ok ? r.docs.filter(function (x) { return x.docId === docId; })[0] : null;
     if (!d) { text($('sig5-sub'), 'Could not load the records. Try again.'); return; }
-    text($('sig5-sub'), d.signed + ' of ' + d.of + ' signed version ' + d.v + ' · times are US Central · PDFs are kept in the locked “Office Hub Signed Records (locked)” Drive folder');
+    text($('sig5-sub'), d.signed + ' of ' + d.of + ' signed version ' + d.v + ' · times are US Central · signed copies are kept by the office (older PDFs are in the locked “Office Hub Signed Records (locked)” Drive folder)');
     var tbl = el('table', 'v5-tbl'), hr = el('tr'), thead = el('thead');
     ['Name', 'Signed', 'Printed name', 'How', ''].forEach(function (h) { hr.appendChild(el('th', null, h)); });
     thead.appendChild(hr); tbl.appendChild(thead);
@@ -2186,9 +2192,9 @@ function v5OpenSigs(docId, title) {
       tr.appendChild(el('td', 'who', p.name));
       tr.appendChild(el('td', p.signed ? 'v5-yes' : 'v5-none', p.signed ? fmtStampTime(p.at) : (p.history && p.history.length ? 'Signed an older version only' : 'Not yet')));
       tr.appendChild(el('td', null, p.printed || ''));
-      tr.appendChild(el('td', null, p.how === 'line' ? 'Drawn, on the signature line' : p.how === 'end' ? 'Drawn, signature block at the end' : p.how === 'page' ? 'Drawn, signature page added' : p.how === 'typed' ? 'Typed (before v20)' : ''));
+      tr.appendChild(el('td', null, p.how === 'line' ? 'Drawn, on the signature line' : p.how === 'end' ? 'Drawn, signature block at the end' : p.how === 'page' ? 'Drawn, signature page added' : p.how === 'record' ? 'Drawn, signed record kept' : p.how === 'typed' ? 'Typed (before v20)' : ''));
       var td = el('td', 'acts');
-      if (p.hasPdf) td.appendChild(textAct('Download PDF', '', function (ev) { v5File(docId, p.emp, d.v, ev.currentTarget); }));
+      if (p.hasPdf) td.appendChild(textAct(p.how === 'record' ? 'View record' : 'Download PDF', '', function (ev) { v5File(docId, p.emp, d.v, ev.currentTarget); }));
       if (p.changed) td.appendChild(el('span', 'v5-warn', ' The Drive document changed after this signature.'));
       tr.appendChild(td); tb.appendChild(tr);
     });

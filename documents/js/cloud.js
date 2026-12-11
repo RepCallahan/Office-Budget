@@ -31,9 +31,9 @@
      Google link go to the Office Hub's Cloudflare link instead (reads only, or everything). No note (today) = exactly as
      before. Other apps and other links are never redirected. If Cloudflare cannot be reached, the request is sent once to
      the Google link if it only reads (a save is never sent twice). The link and key saved on the board are not changed. */
-  var CF_URL = 'https://office-hub-api.calvin-callahan.workers.dev';
+  var CF_URL = 'https://callahan-office.calvin-callahan.workers.dev';   // v40: the Worker's new name (Callahan Office); was https://office-hub-api.calvin-callahan.workers.dev
   var GOOGLE_URL = 'https://script.google.com/macros/s/AKfycbxSthFvNWw1clV3AuNNsz5hanqLs92ramgXwQsG9tfKDBylUPdqLhPX2wz-TiEJ0hmWbw/exec';
-  var CF_RE = /^https:\/\/office-hub-api\.[a-z0-9-]+\.workers\.dev$/;
+  var CF_RE = /^https:\/\/(office-hub-api|callahan-office)\.[a-z0-9-]+\.workers\.dev$/;   // v40: the new name too
   var ROUTE_KEY = 'officeHubRoute';
   function route() {
     /* v39 CFFirst: with no route note yet, the Cloudflare link is used first (as if the office said "live"). A note still wins; reads still fall back once to the Google link. */
