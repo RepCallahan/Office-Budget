@@ -348,7 +348,9 @@ function renderSpendList(host, rows, emptyText) {
   host.appendChild(ul);
 }
 
-// 20261212c: Expenses by category (logged expenses only, grouped by each expense's own category; read-only, nothing saved)
+// 20261212d: Expenses by category. Each category row opens to list the expenses in it (date, what it was for, who entered it,
+// amount). Read-only, nothing saved. Open/closed state is kept for this visit only.
+var openExpenseCats = {};
 function renderExpensesByCategory(budget) {
   var host = document.getElementById('expense-categories');
   if (!host) return;
@@ -358,13 +360,44 @@ function renderExpensesByCategory(budget) {
     host.appendChild(el('p', { className: 'empty-table', text: 'No expenses logged yet.' }));
     return;
   }
-  var body = sum.rows.map(function (row) {
-    return el('tr', null, [
-      el('td', { text: row.label }),
+  var allOpen = sum.rows.every(function (row) { return openExpenseCats[row.label]; });
+  var toggleAll = el('button', { type: 'button', className: 'ghost-btn', text: allOpen ? 'Collapse all' : 'Expand all' });
+  toggleAll.addEventListener('click', function () {
+    sum.rows.forEach(function (row) { openExpenseCats[row.label] = !allOpen; });
+    renderExpensesByCategory(budget);
+  });
+  host.appendChild(el('div', { className: 'cat-tools' }, [toggleAll]));
+  var body = [];
+  sum.rows.forEach(function (row, i) {
+    var open = !!openExpenseCats[row.label];
+    var btn = el('button', { type: 'button', className: 'cat-toggle', 'aria-expanded': open ? 'true' : 'false', 'data-cat': String(i) }, [
+      el('span', { className: 'cat-chev', 'aria-hidden': 'true', text: open ? '▾' : '▸' }),
+      el('span', { text: row.label })
+    ]);
+    btn.addEventListener('click', function () {
+      openExpenseCats[row.label] = !openExpenseCats[row.label];
+      renderExpensesByCategory(budget);
+      var again = document.querySelector('#expense-categories [data-cat="' + i + '"]');
+      if (again) again.focus();
+    });
+    body.push(el('tr', { className: 'cat-head-row' }, [
+      el('td', null, [btn]),
       el('td', { className: 'num', text: String(row.count) }),
       el('td', { className: 'num', text: BudgetSync.formatMoney(row.amount) }),
       el('td', { className: 'num', text: row.share + '%' })
-    ]);
+    ]));
+    if (open) {
+      // Same table, same columns and look: one plain row per expense under its category.
+      row.items.forEach(function (item) {
+        var what = (item.date ? BudgetSync.formatDate(item.date) + ' · ' : '') + (item.desc || '(no description)') + (item.by ? ' · ' + item.by : '');
+        body.push(el('tr', { className: 'cat-item-row' }, [
+          el('td', { className: 'cat-item-what', text: what }),
+          el('td', null),
+          el('td', { className: 'num', text: BudgetSync.formatMoney(item.amount) }),
+          el('td', null)
+        ]));
+      });
+    }
   });
   body.push(el('tr', { className: 'cat-total-row' }, [
     el('td', null, [el('strong', { text: 'Total' })]),

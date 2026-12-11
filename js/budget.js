@@ -61,7 +61,7 @@
 
   // Bump this when uploading a new copy to GitHub Pages so Trello and the
   // browser fetch fresh HTML, JS, CSS, and icons instead of a cached copy.
-  var ASSET_VERSION = '20261212c';   // 20261212c CallahanOffice + Expenses by category (was 20261211b)
+  var ASSET_VERSION = '20261212d';   // 20261212d Expenses by category lists each expense (was 20261212c)
 
   function publicBaseUrl() {
     var path = window.location.pathname || '/';
@@ -1188,7 +1188,7 @@
   }
 
   /* 20261212c Expenses by category: every logged expense, grouped by its own category name (the planned category it is linked to,
-     or the category it was entered with). Read-only. rows: [{ label, count, amount, share }] sorted by amount (largest first), then name.
+     or the category it was entered with). Read-only. rows: [{ label, count, amount, share, items: [{ id, date, desc, by, amount }] }] sorted by amount (largest first), then name.
      share = whole percent of all logged expenses. Amounts are rounded to cents. */
   function expensesByCategory(budget) {
     var groups = {}, order = [], total = 0, count = 0;
@@ -1196,16 +1196,22 @@
       var packed = (item.catPacked != null && item.catPacked !== '') ? item.catPacked : packCategory(item);
       var label = String(categoryLabel(packed, budget) || 'Other');
       var amount = Number(item.amount) || 0;
-      if (!groups[label]) { groups[label] = { amount: 0, count: 0 }; order.push(label); }
+      if (!groups[label]) { groups[label] = { amount: 0, count: 0, items: [] }; order.push(label); }
       groups[label].amount += amount;
       groups[label].count += 1;
+      groups[label].items.push({ id: item.id, date: String(item.date || ''), desc: String(item.desc || ''), by: String(item.by || ''), amount: moneyRound(amount) });
       total += amount;
       count += 1;
     });
     total = moneyRound(total);
     var rows = order.map(function (label) {
       var amt = moneyRound(groups[label].amount);
-      return { label: label, count: groups[label].count, amount: amt, share: total > 0 ? Math.round((amt / total) * 100) : 0 };
+      /* items: the individual expenses in this category, newest first (then largest). */
+      var items = groups[label].items.slice().sort(function (a, b) {
+        if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+        return b.amount - a.amount;
+      });
+      return { label: label, count: groups[label].count, amount: amt, share: total > 0 ? Math.round((amt / total) * 100) : 0, items: items };
     }).sort(function (a, b) {
       if (b.amount !== a.amount) return b.amount - a.amount;
       return a.label < b.label ? -1 : a.label > b.label ? 1 : 0;
