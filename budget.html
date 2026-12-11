@@ -16,13 +16,13 @@
       @keyframes loader-pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.96); opacity: .85; } }
       @media (prefers-reduced-motion: reduce) { #app-loader .loader-ring, #app-loader .loader-seal img { animation-duration: 3s; } }
     </style>
-    <link rel="stylesheet" href="./css/app.css?v=20261212e">
-    <link rel="stylesheet" href="./css/report.css?v=20261212e">
+    <link rel="stylesheet" href="./css/app.css?v=20261212f">
+    <link rel="stylesheet" href="./css/report.css?v=20261212f">
     <script src="https://p.trellocdn.com/power-up.min.js"></script>
   </head>
   <body>
     <div id="app-loader" role="status" aria-live="polite">
-      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261212e" width="88" height="88" alt=""></div>
+      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261212f" width="88" height="88" alt=""></div>
       <p class="loader-text">Loading budget…</p>
     </div>
     <p id="cloud-error" class="banner banner-over" role="alert" hidden></p>
@@ -51,7 +51,7 @@
       <div id="view-budget" class="view" hidden>
         <aside class="sidebar" aria-label="Budget sections">
           <div class="sidebar-brand">
-            <img class="sidebar-logo" src="./img/wi-seal.png?v=20261212e" width="192" height="200" alt="Wisconsin state seal">
+            <img class="sidebar-logo" src="./img/wi-seal.png?v=20261212f" width="192" height="200" alt="Wisconsin state seal">
             <span class="sidebar-title">Rep. Callahan<span class="sidebar-break"></span> Office Budget</span>
           </div>
           <nav class="sidebar-nav">
@@ -179,6 +179,7 @@
                 <div class="metric">
                   <span class="metric-label">Biennium budget</span>
                   <span id="plan-biennium" class="metric-value is-quiet">$25,000</span>
+                  <button type="button" id="pp-bi-edit" class="pp-link">Edit</button>
                 </div>
                 <div class="metric">
                   <span class="metric-label">Total planned</span>
@@ -189,48 +190,66 @@
                   <span id="plan-unallocated" class="metric-value">$0</span>
                 </div>
               </div>
+              <div class="pp-alloc" aria-label="How the biennium budget is planned">
+                <div id="pp-alloc-bar" class="pp-alloc-bar"></div>
+                <div id="pp-alloc-legend" class="pp-alloc-legend"></div>
+              </div>
               <p id="plan-warn" class="banner banner-warn" hidden></p>
-              <p id="plan-note" class="col-sub plan-note"></p>
             </header>
-            <div class="workspace">
-              <section class="expenses-col" aria-label="Planned categories">
-                <div class="col-head">
-                  <div>
-                    <h2>Planned categories</h2>
-                    <p class="col-sub">Set an amount for each category, then log expenses against it.</p>
-                  </div>
+
+            <section class="panel panel-wide pp-panel" aria-label="Planned categories">
+              <div class="col-head">
+                <div>
+                  <h2>Planned categories</h2>
+                  <p class="col-sub">Type an amount for each category. Press Enter or Tab to move down. Nothing is saved until you press Save changes.</p>
                 </div>
-                <div id="plan-list" class="table-wrap"></div>
-              </section>
-              <div class="form-slot">
-                <section class="panel panel-accent">
-                  <h2 id="plan-form-heading">Add category</h2>
-                  <form id="plan-form">
-                    <div class="field">
-                      <label for="plan-name">Category name</label>
-                      <input id="plan-name" type="text" maxlength="40" required placeholder="e.g. Facebook ads">
-                    </div>
-                    <div class="field">
-                      <label for="plan-amount">Planned amount</label>
-                      <input id="plan-amount" type="text" inputmode="decimal" required placeholder="0.00">
-                    </div>
-                    <div class="field">
-                      <label for="plan-group">Group (optional)</label>
-                      <select id="plan-group">
-                        <option value="">No group</option>
-                      </select>
-                    </div>
-                    <div id="plan-error" class="error" role="alert"></div>
-                    <div class="form-actions">
-                      <button type="submit" id="plan-save" class="primary">Save category</button>
-                      <button type="button" id="plan-cancel" class="ghost-btn" hidden>Cancel</button>
-                    </div>
-                  </form>
-                </section>
-                <section class="panel">
-                  <h2>Unplanned spending</h2>
-                  <div id="plan-unplanned"></div>
-                </section>
+                <div class="pp-head-acts">
+                  <button type="button" id="pp-add-group" class="ghost-btn">+ Add group</button>
+                  <button type="button" id="pp-add-cat" class="primary">+ Add category</button>
+                </div>
+              </div>
+              <div class="pp-tools">
+                <input id="pp-search" type="search" placeholder="Find a category" aria-label="Find a category">
+                <div id="pp-chips" class="pp-chips" role="group" aria-label="Show">
+                  <button type="button" class="pp-chip is-on" data-f="all">All</button>
+                  <button type="button" class="pp-chip" data-f="noplan">No amount yet</button>
+                  <button type="button" class="pp-chip" data-f="near">Nearly used</button>
+                  <button type="button" class="pp-chip" data-f="over">Over plan</button>
+                </div>
+                <button type="button" id="pp-toggle" class="pp-link">Collapse all</button>
+              </div>
+              <div class="pp-table" role="table" aria-label="Planned categories">
+                <div class="pp-row pp-head" role="row">
+                  <div role="columnheader">Category</div>
+                  <div role="columnheader" class="pp-num">Planned</div>
+                  <div role="columnheader" class="pp-num pp-c-spent">Spent</div>
+                  <div role="columnheader" class="pp-num pp-c-left">Left</div>
+                  <div role="columnheader" class="pp-c-used">Used</div>
+                  <div></div>
+                </div>
+                <div id="pp-body"></div>
+              </div>
+              <div class="pp-row pp-total">
+                <div><strong>Total</strong></div>
+                <div class="pp-num"><strong id="pp-t-planned"></strong></div>
+                <div class="pp-num pp-c-spent"><strong id="pp-t-spent"></strong></div>
+                <div class="pp-num pp-c-left"><strong id="pp-t-left"></strong></div>
+                <div class="pp-c-used"></div>
+                <div></div>
+              </div>
+            </section>
+
+            <section class="panel panel-wide">
+              <h2>Unplanned spending</h2>
+              <p class="col-sub">Money spent that is not on a planned category yet.</p>
+              <div id="plan-unplanned"></div>
+            </section>
+
+            <div id="pp-savebar" class="pp-savebar" hidden>
+              <div><strong id="pp-sb-n">0</strong> <span id="pp-sb-t">unsaved changes</span></div>
+              <div class="pp-sb-acts">
+                <button type="button" id="pp-discard" class="ghost-btn">Discard</button>
+                <button type="button" id="pp-save" class="primary">Save changes</button>
               </div>
             </div>
           </section>
@@ -329,7 +348,7 @@
               <button type="button" id="remove-btn" class="ghost-btn danger">Remove budget from this board</button>
               <p class="hint" id="storage-help">Expenses are stored on a Trello card named “Budget Storage 1 – Don't delete (budget data)”. Add that card once, then reopen Office Budget. You can archive the card so it stays off the board — just don’t delete it. If one card fills up, add “Budget Storage 2 – Don't delete (budget data)” the same way.</p>
               <p id="storage-line" class="storage"></p>
-              <p id="app-version" class="version-line">Version 20261212e</p>
+              <p id="app-version" class="version-line">Version 20261212f</p>
               <p id="app-refresh" class="version-line">Last refresh: not yet</p>
             </section>
             </div>
@@ -338,8 +357,9 @@
 
       </div>
     </div>
-    <script src="./js/cloud.js?v=20261212e"></script>
-    <script src="./js/budget.js?v=20261212e"></script>
-    <script src="./js/app.js?v=20261212e"></script>
+    <div id="pp-ov" class="pp-ov" hidden></div>
+    <script src="./js/cloud.js?v=20261212f"></script>
+    <script src="./js/budget.js?v=20261212f"></script>
+    <script src="./js/app.js?v=20261212f"></script>
   </body>
 </html>

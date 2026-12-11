@@ -169,7 +169,6 @@ function el(tag, attrs, children) {
 }
 
 var expOther = document.getElementById('exp-other');
-var editingPlanId = null;
 
 function packedFromForm(value) {
   var catVal = String(value || '');
@@ -442,179 +441,493 @@ function renderCategories(budget) {
   host.appendChild(go);
 }
 
-function fillGroupSelect(budget, selected) {
-  var sel = document.getElementById('plan-group');
-  if (!sel) return;
-  var groups = (budget && budget.g && budget.g.length) ? budget.g.slice() : [];
-  sel.textContent = '';
-  sel.appendChild(el('option', { value: '', text: 'No group' }));
-  groups.forEach(function (name, i) {
-    var opt = el('option', { value: String(i), text: name });
-    if (selected != null && String(selected) === String(i)) opt.selected = true;
-    sel.appendChild(opt);
+/* 20261212f Planned categories: one table. Type each planned amount in place, then press Save changes once.
+   Same data as before (planned amount, group, name); nothing is written until Save. */
+var pp = {
+  cats: [], groups: [], newGroups: [], removed: [], total: 0, savedTotal: 0,
+  open: {}, filter: 'all', q: '', addTo: null, built: false, refs: {}, grefs: {}
+};
+var PP_COLORS = ['#4f46e5', '#047857', '#d97706', '#0e7490', '#7c3aed', '#be185d', '#65a30d', '#b45309', '#0369a1', '#a21caf', '#9ca3af'];
+var PP_UNITEMIZED = 'Other / unitemized';
+
+function ppParse(v) {
+  var n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.]/g, ''));
+  return isFinite(n) ? Math.round(n * 100) / 100 : 0;
+}
+function ppFmtIn(n) {
+  return n ? n.toLocaleString('en-US', { minimumFractionDigits: (n % 1 ? 2 : 0), maximumFractionDigits: 2 }) : '';
+}
+function ppDirty(c) { return c.isNew || c.planned !== c.saved || c.name !== c.savedName || c.g !== c.savedG; }
+function ppDirtyCount() {
+  var n = pp.removed.length + pp.newGroups.length + (pp.total !== pp.savedTotal ? 1 : 0);
+  pp.cats.forEach(function (c) { if (ppDirty(c)) n += 1; });
+  return n;
+}
+function ppStatus(c) {
+  if (c.planned <= 0) return c.spent > 0 ? 'unplanned' : 'none';
+  var p = c.spent / c.planned;
+  return p > 1 ? 'over' : (p >= 0.9 ? 'warn' : 'ok');
+}
+function ppShow(c) {
+  var s = ppStatus(c);
+  if (pp.filter === 'noplan' && c.planned > 0) return false;
+  if (pp.filter === 'near' && s !== 'warn') return false;
+  if (pp.filter === 'over' && s !== 'over') return false;
+  if (pp.q && c.name.toLowerCase().indexOf(pp.q) < 0) return false;
+  return true;
+}
+function ppById(id) {
+  for (var i = 0; i < pp.cats.length; i++) if (pp.cats[i].id === id) return pp.cats[i];
+  return null;
+}
+function ppNameTaken(name, exceptId) {
+  var low = name.toLowerCase();
+  return pp.cats.some(function (c) { return c.id !== exceptId && c.name.toLowerCase() === low; });
+}
+function ppLoad(budget) {
+  var track = BudgetSync.plannedTracking(budget);
+  var names = (budget.g || []).slice();
+  pp.groups = names;
+  pp.newGroups = [];
+  pp.removed = [];
+  pp.cats = track.categories.map(function (r) {
+    var gn = r.group >= 0 && names[r.group] ? names[r.group] : '';
+    return { id: String(r.id), name: r.name, planned: r.planned, spent: r.spent, g: gn, saved: r.planned, savedName: r.name, savedG: gn, isNew: false };
+  });
+  pp.total = pp.savedTotal = track.biennium;
+  pp.track = track;
+}
+function ppMergeSpent(budget) {
+  var track = BudgetSync.plannedTracking(budget);
+  pp.track = track;
+  track.categories.forEach(function (r) {
+    var c = ppById(String(r.id));
+    if (c) c.spent = r.spent;
   });
 }
 
-function resetPlanForm() {
-  editingPlanId = null;
-  text(document.getElementById('plan-form-heading'), 'Add category');
-  var form = document.getElementById('plan-form');
-  if (form) form.reset();
-  fillGroupSelect(currentBudget, '');
-  document.getElementById('plan-cancel').hidden = true;
-  document.getElementById('plan-save').textContent = 'Save category';
-  BudgetSync.showError(document.getElementById('plan-error'), '');
-}
+function ppMoneyCell(n) { return BudgetSync.formatMoney(n); }
 
-function startEditPlan(row) {
-  editingPlanId = row.id;
-  text(document.getElementById('plan-form-heading'), 'Edit category');
-  document.getElementById('plan-name').value = row.name;
-  document.getElementById('plan-amount').value = row.planned;
-  fillGroupSelect(currentBudget, row.group);
-  document.getElementById('plan-cancel').hidden = false;
-  document.getElementById('plan-save').textContent = 'Save changes';
-  BudgetSync.showError(document.getElementById('plan-error'), '');
-  document.getElementById('plan-form').scrollIntoView({ block: 'nearest' });
-}
-
-function planUsedLabel(row) {
-  if (row.status === 'none') {
-    return row.spent ? 'No planned amount set' : 'No plan set';
+function ppUsedNode(c) {
+  var s = ppStatus(c);
+  var frag = document.createDocumentFragment();
+  var bar = el('div', { className: 'pp-bar' });
+  var label = '';
+  var cls = '';
+  if (s === 'none') label = 'No amount yet';
+  else if (s === 'unplanned') { var i0 = el('i', { className: 'is-over' }); i0.style.width = '100%'; bar.appendChild(i0); label = 'Spent, not planned'; cls = ' is-over'; }
+  else {
+    var pct = Math.round(c.spent / c.planned * 100);
+    var i1 = el('i', { className: s === 'ok' ? '' : (s === 'warn' ? 'is-warn' : 'is-over') });
+    i1.style.width = Math.min(100, pct) + '%';
+    bar.appendChild(i1);
+    label = s === 'over' ? 'Over by ' + ppMoneyCell(c.spent - c.planned) : pct + '% used';
+    cls = s === 'warn' ? ' is-warn' : (s === 'over' ? ' is-over' : '');
   }
-  return row.usedPct + '% used';
+  frag.appendChild(bar);
+  frag.appendChild(el('div', { className: 'pp-used' + cls, text: label }));
+  return frag;
+}
+function ppLeftNode(c) {
+  if (c.planned <= 0) return el('span', { className: 'pp-used', text: '—' });
+  var l = c.planned - c.spent;
+  return el('span', { className: l < 0 ? 'pp-neg' : '', text: ppMoneyCell(l) });
+}
+function ppUpdateRow(c) {
+  var r = pp.refs[c.id];
+  if (!r) return;
+  r.row.className = 'pp-item pp-row' + (ppDirty(c) ? ' is-dirty' : '');
+  r.left.textContent = '';
+  r.left.appendChild(ppLeftNode(c));
+  r.used.textContent = '';
+  r.used.appendChild(ppUsedNode(c));
+}
+function ppGroupTotals(name) {
+  var p = 0, s = 0, n = 0;
+  pp.cats.forEach(function (c) { if (c.g === name) { p += c.planned; s += c.spent; n += 1; } });
+  return { p: p, s: s, n: n };
 }
 
-function appendPlanItem(host, row) {
-  var actions = el('div', { className: 'actions' });
+function ppSummary() {
+  var tp = 0, ts = 0;
+  pp.cats.forEach(function (c) { tp += c.planned; ts += c.spent; });
+  tp = Math.round(tp * 100) / 100;
+  var un = Math.round((pp.total - tp) * 100) / 100;
+  text(document.getElementById('plan-biennium'), BudgetSync.formatMoney(pp.total));
+  text(document.getElementById('plan-total'), BudgetSync.formatMoney(tp));
+  var u = document.getElementById('plan-unallocated');
+  text(u, BudgetSync.formatMoney(un));
+  u.className = 'metric-value pill ' + (un < 0 ? 'pill-red is-over' : 'pill-green');
+  var warn = document.getElementById('plan-warn');
+  if (un < 0) {
+    warn.hidden = false;
+    text(warn, 'Planned categories add up to ' + BudgetSync.formatMoney(tp) + ', which is ' + BudgetSync.formatMoney(Math.abs(un)) + ' more than the biennium budget.');
+  } else { warn.hidden = true; text(warn, ''); }
+  text(document.getElementById('pp-t-planned'), BudgetSync.formatMoney(tp));
+  text(document.getElementById('pp-t-spent'), BudgetSync.formatMoney(ts));
+  text(document.getElementById('pp-t-left'), BudgetSync.formatMoney(tp - ts));
+  var bar = document.getElementById('pp-alloc-bar');
+  var leg = document.getElementById('pp-alloc-legend');
+  bar.textContent = ''; leg.textContent = '';
+  var den = Math.max(pp.total, tp) || 1;
+  var names = pp.groups.concat(['']);
+  names.forEach(function (g, i) {
+    var t = ppGroupTotals(g);
+    if (t.p <= 0) return;
+    var color = g === '' ? PP_COLORS[PP_COLORS.length - 1] : PP_COLORS[i % (PP_COLORS.length - 1)];
+    var seg = el('i', { title: (g || 'No group') + ' ' + BudgetSync.formatMoney(t.p) });
+    seg.style.width = (t.p / den * 100) + '%';
+    seg.style.background = color;
+    bar.appendChild(seg);
+    var dot = el('b'); dot.style.background = color;
+    leg.appendChild(el('span', null, [dot, (g || 'No group') + ' ' + BudgetSync.formatMoney(t.p)]));
+  });
+  if (un > 0) {
+    var dot2 = el('b', { className: 'pp-dot-un' });
+    leg.appendChild(el('span', null, [dot2, 'Unallocated ' + BudgetSync.formatMoney(un)]));
+  }
+  pp.groups.concat(['']).forEach(function (g) {
+    var ref = pp.grefs[g];
+    if (!ref) return;
+    var t = ppGroupTotals(g);
+    ref.p.textContent = BudgetSync.formatMoney(t.p);
+    ref.s.textContent = BudgetSync.formatMoney(t.s);
+    ref.l.textContent = t.p ? BudgetSync.formatMoney(t.p - t.s) : '';
+  });
+  var n = canWrite ? ppDirtyCount() : 0;
+  document.getElementById('pp-savebar').hidden = n === 0;
+  text(document.getElementById('pp-sb-n'), n);
+  text(document.getElementById('pp-sb-t'), n === 1 ? 'unsaved change' : 'unsaved changes');
+}
+
+function ppCloseMenus() {
+  Array.prototype.slice.call(document.querySelectorAll('.pp-menu')).forEach(function (m) { m.remove(); });
+}
+
+function ppRow(c) {
+  var input = el('input', { type: 'text', inputmode: 'decimal', placeholder: '0', 'aria-label': 'Planned amount for ' + c.name });
+  input.value = ppFmtIn(c.planned);
+  if (!canWrite) input.readOnly = true;
+  input.addEventListener('focus', function () { input.value = c.planned ? String(c.planned) : ''; input.select(); });
+  input.addEventListener('input', function () { c.planned = ppParse(input.value); ppUpdateRow(c); ppSummary(); });
+  input.addEventListener('blur', function () { input.value = ppFmtIn(c.planned); });
+  input.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    var all = Array.prototype.slice.call(document.querySelectorAll('#pp-body .pp-amt input'));
+    var i = all.indexOf(input);
+    if (all[i + 1]) all[i + 1].focus();
+  });
+  var amt = el('div', { className: 'pp-amt' }, [el('span', { text: '$', 'aria-hidden': 'true' }), input]);
+  var left = el('div', { className: 'pp-num pp-c-left' });
+  var used = el('div', { className: 'pp-c-used' });
+  var menuCell = el('div', { className: 'pp-kw' });
   if (canWrite) {
-    var editBtn = el('button', { className: 'row-btn', type: 'button', 'aria-label': 'Edit' });
-    editBtn.appendChild(svgIcon('edit', 14));
-    editBtn.appendChild(document.createTextNode('Edit'));
-    editBtn.addEventListener('click', function () { startEditPlan(row); });
-    var delBtn = el('button', { className: 'row-btn danger', type: 'button', 'aria-label': 'Delete' });
-    delBtn.appendChild(svgIcon('trash', 14));
-    delBtn.appendChild(document.createTextNode('Delete'));
-    delBtn.addEventListener('click', function () { deletePlan(row, delBtn); });
-    actions.appendChild(editBtn);
-    actions.appendChild(delBtn);
+    var k = el('button', { type: 'button', className: 'pp-kebab', 'aria-label': 'More for ' + c.name, 'aria-haspopup': 'menu', text: '⋯' });
+    k.addEventListener('click', function (e) {
+      e.stopPropagation();
+      var had = menuCell.querySelector('.pp-menu');
+      ppCloseMenus();
+      if (had) return;
+      var m = el('div', { className: 'pp-menu', role: 'menu' });
+      [['Rename', function () { ppRenameDialog(c); }], ['Move to group', function () { ppMoveDialog(c); }], ['Delete', function () { ppDelete(c); }, 'pp-del']].forEach(function (it) {
+        var b = el('button', { type: 'button', role: 'menuitem', className: it[2] || '', text: it[0] });
+        b.addEventListener('click', function (ev) { ev.stopPropagation(); ppCloseMenus(); it[1](); });
+        m.appendChild(b);
+      });
+      menuCell.appendChild(m);
+    });
+    menuCell.appendChild(k);
   }
-  var width = row.status === 'none' ? 0 : Math.max(0, Math.min(100, row.usedPct));
-  if (row.status === 'over') width = 100;
-  var bar = el('div', { className: 'plan-bar is-' + row.status });
-  bar.style.width = width + '%';
-  var leftClass = row.status === 'none' ? '' : (row.left < 0 ? 'is-over' : (row.status === 'ok' ? 'is-ok' : ''));
-  var leftText = row.status === 'none' ? '—' : BudgetSync.formatMoney(row.left);
-  var children = [
-    el('div', { className: 'plan-item-head' }, [
-      el('div', { className: 'plan-item-name', text: row.name }),
-      actions
-    ]),
-    el('div', { className: 'plan-item-stats' }, [
-      el('span', null, ['Planned ', el('strong', { text: BudgetSync.formatMoney(row.planned) })]),
-      el('span', null, ['Spent ', el('strong', { text: BudgetSync.formatMoney(row.spent) })]),
-      el('span', null, ['Left ', el('strong', { className: leftClass, text: leftText })])
-    ])
-  ];
-  children.push(el('div', { className: 'plan-track' }, [bar]));
-  children.push(el('div', { className: 'plan-used is-' + row.status, text: planUsedLabel(row) }));
-  host.appendChild(el('div', { className: 'plan-item' }, children));
+  var row = el('div', { className: 'pp-item pp-row', role: 'row' }, [
+    el('div', { className: 'pp-nm', text: c.name }), amt,
+    el('div', { className: 'pp-num pp-c-spent', text: ppMoneyCell(c.spent) }), left, used, menuCell
+  ]);
+  pp.refs[c.id] = { row: row, left: left, used: used };
+  ppUpdateRow(c);
+  return row;
+}
+
+function ppGroupHead(name) {
+  var open = pp.open[name] !== false;
+  var t = ppGroupTotals(name);
+  var btn = el('button', { type: 'button', className: 'pp-gt', 'aria-expanded': open ? 'true' : 'false' }, [
+    el('span', { className: 'pp-chev', 'aria-hidden': 'true', text: open ? '▾' : '▸' }),
+    name || 'No group',
+    el('span', { className: 'pp-gn', text: String(t.n) })
+  ]);
+  btn.addEventListener('click', function () { pp.open[name] = !open; ppRender(); });
+  var p = el('div', { className: 'pp-num pp-sub', text: BudgetSync.formatMoney(t.p) });
+  var s = el('div', { className: 'pp-num pp-sub pp-c-spent', text: BudgetSync.formatMoney(t.s) });
+  var l = el('div', { className: 'pp-num pp-sub pp-c-left', text: t.p ? BudgetSync.formatMoney(t.p - t.s) : '' });
+  pp.grefs[name] = { p: p, s: s, l: l };
+  return el('div', { className: 'pp-grp' }, [el('div', null, [btn]), p, s, l, el('div', { className: 'pp-c-used' }), el('div')]);
+}
+
+function ppRender() {
+  var body = document.getElementById('pp-body');
+  body.textContent = '';
+  pp.refs = {}; pp.grefs = {};
+  var any = false;
+  pp.groups.concat(['']).forEach(function (g) {
+    var all = pp.cats.filter(function (c) { return c.g === g; });
+    var vis = all.filter(ppShow);
+    if (g === '' && !all.length) return;
+    if (!vis.length && (pp.filter !== 'all' || pp.q)) return;
+    any = true;
+    body.appendChild(ppGroupHead(g));
+    if (pp.open[g] === false) return;
+    vis.forEach(function (c) { body.appendChild(ppRow(c)); });
+    if (!canWrite) return;
+    if (pp.addTo === g) {
+      var nm = el('input', { type: 'text', id: 'pp-n-name', maxlength: '40', placeholder: 'Category name', 'aria-label': 'Category name' });
+      var am = el('input', { type: 'text', id: 'pp-n-amt', inputmode: 'decimal', placeholder: 'Planned $', 'aria-label': 'Planned amount' });
+      var ok = el('button', { type: 'button', className: 'primary', text: 'Add' });
+      var no = el('button', { type: 'button', className: 'ghost-btn', text: 'Cancel' });
+      var err = el('span', { className: 'pp-err', role: 'alert' });
+      var go = function () {
+        var name = nm.value.trim();
+        if (!name) { err.textContent = 'Enter a name.'; nm.focus(); return; }
+        if (ppNameTaken(name, '')) { err.textContent = 'That category already exists.'; return; }
+        pp.cats.push({ id: 'new' + (++ppSeq), name: name, planned: ppParse(am.value), spent: 0, g: g, saved: 0, savedName: name, savedG: g, isNew: true });
+        pp.addTo = null; ppRender();
+      };
+      ok.addEventListener('click', go);
+      no.addEventListener('click', function () { pp.addTo = null; ppRender(); });
+      [nm, am].forEach(function (i) { i.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); go(); } }); });
+      body.appendChild(el('div', { className: 'pp-addrow' }, [nm, am, ok, no, err]));
+      setTimeout(function () { nm.focus(); }, 0);
+    } else if (pp.filter === 'all' && !pp.q) {
+      var link = el('button', { type: 'button', className: 'pp-addlink', text: '+ Add category' + (g ? ' to ' + g : '') });
+      link.addEventListener('click', function () { pp.addTo = g; ppRender(); });
+      body.appendChild(link);
+    }
+  });
+  if (!any) body.appendChild(el('div', { className: 'pp-empty', text: pp.cats.length ? 'Nothing matches. Clear the search or choose All.' : 'No categories yet. Choose + Add category.' }));
+  ppSummary();
+}
+var ppSeq = 0;
+
+/* small dialog */
+function ppDialog(title, lead, fields, buttons) {
+  var ov = document.getElementById('pp-ov');
+  ov.textContent = '';
+  var dlg = el('div', { className: 'pp-dlg', role: 'dialog', 'aria-modal': 'true', 'aria-label': title }, [el('h3', { text: title })]);
+  if (lead) dlg.appendChild(el('p', { text: lead }));
+  fields.forEach(function (f) { dlg.appendChild(f); });
+  var err = el('p', { className: 'pp-err', role: 'alert' });
+  dlg.appendChild(err);
+  var acts = el('div', { className: 'pp-acts' });
+  buttons.forEach(function (b) {
+    var btn = el('button', { type: 'button', className: b.primary ? 'primary' : 'ghost-btn', text: b.t });
+    btn.addEventListener('click', function () {
+      var msg = b.fn ? b.fn() : '';
+      if (msg) { err.textContent = msg; return; }
+      ppCloseDialog();
+    });
+    acts.appendChild(btn);
+  });
+  dlg.appendChild(acts);
+  ov.appendChild(dlg);
+  ov.hidden = false;
+  var first = dlg.querySelector('input,select');
+  if (first) first.focus();
+  dlg.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); var p = acts.querySelector('.primary'); if (p) p.click(); }
+  });
+}
+function ppCloseDialog() {
+  var ov = document.getElementById('pp-ov');
+  ov.hidden = true; ov.textContent = '';
+}
+function ppField(label, control) {
+  var id = 'pp-f-' + (++ppSeq);
+  control.id = id;
+  return el('div', { className: 'field' }, [el('label', { for: id, text: label }), control]);
+}
+function ppGroupSelect(sel) {
+  var s = el('select');
+  s.appendChild(el('option', { value: '', text: 'No group' }));
+  pp.groups.forEach(function (g) { var o = el('option', { value: g, text: g }); if (g === sel) o.selected = true; s.appendChild(o); });
+  return s;
+}
+function ppAddDialog(pre) {
+  var nm = el('input', { type: 'text', maxlength: '40', placeholder: 'e.g. Facebook ads' });
+  var am = el('input', { type: 'text', inputmode: 'decimal', placeholder: '0.00' });
+  var gs = ppGroupSelect('');
+  nm.value = (pre && pre.name) || '';
+  am.value = pre && pre.amount ? String(pre.amount) : '';
+  ppDialog('Add category', '', [ppField('Category name', nm), ppField('Planned amount', am), ppField('Group', gs)], [
+    { t: 'Cancel' },
+    { t: 'Add category', primary: true, fn: function () {
+      var name = nm.value.trim();
+      if (!name) return 'Enter a category name.';
+      if (ppNameTaken(name, '')) return 'That category already exists.';
+      pp.cats.push({ id: 'new' + (++ppSeq), name: name, planned: ppParse(am.value), spent: 0, g: gs.value, saved: 0, savedName: name, savedG: gs.value, isNew: true });
+      pp.open[gs.value] = true;
+      ppRender();
+      return '';
+    } }
+  ]);
+}
+function ppRenameDialog(c) {
+  var nm = el('input', { type: 'text', maxlength: '40' });
+  nm.value = c.name;
+  ppDialog('Rename category', '', [ppField('Name', nm)], [
+    { t: 'Cancel' },
+    { t: 'Rename', primary: true, fn: function () {
+      var name = nm.value.trim();
+      if (!name) return 'Enter a category name.';
+      if (ppNameTaken(name, c.id)) return 'That category already exists.';
+      c.name = name; ppRender(); return '';
+    } }
+  ]);
+}
+function ppMoveDialog(c) {
+  var gs = ppGroupSelect(c.g);
+  ppDialog('Move “' + c.name + '”', '', [ppField('Group', gs)], [
+    { t: 'Cancel' },
+    { t: 'Move', primary: true, fn: function () { c.g = gs.value; pp.open[c.g] = true; ppRender(); return ''; } }
+  ]);
+}
+function ppGroupDialog() {
+  var nm = el('input', { type: 'text', maxlength: '48', placeholder: 'e.g. Events' });
+  ppDialog('Add group', 'A group keeps related categories together and shows a subtotal.', [ppField('Group name', nm)], [
+    { t: 'Cancel' },
+    { t: 'Add group', primary: true, fn: function () {
+      var name = nm.value.trim();
+      if (!name) return 'Enter a group name.';
+      if (pp.groups.some(function (g) { return g.toLowerCase() === name.toLowerCase(); })) return 'That group already exists.';
+      pp.groups.push(name); pp.newGroups.push(name); pp.open[name] = true;
+      ppRender(); return '';
+    } }
+  ]);
+}
+function ppTotalDialog() {
+  var am = el('input', { type: 'text', inputmode: 'decimal' });
+  am.value = String(pp.total);
+  ppDialog('Biennium budget', 'The total for the two-year period. You can also change it in Settings.', [ppField('Biennium budget', am)], [
+    { t: 'Cancel' },
+    { t: 'Update', primary: true, fn: function () {
+      var v = ppParse(am.value);
+      if (v <= 0) return 'Enter an amount above zero.';
+      pp.total = v; ppSummary(); return '';
+    } }
+  ]);
+}
+function ppDelete(c) {
+  var message = c.spent
+    ? '“' + c.name + '” has expenses totaling ' + BudgetSync.formatMoney(c.spent) + '. Delete this planned category? Those expenses will be kept and shown as unplanned under the name “' + c.name + '”.'
+    : 'Delete the planned category “' + c.name + '”?';
+  if (!window.confirm(message)) return;
+  pp.cats = pp.cats.filter(function (x) { return x !== c; });
+  if (!c.isNew) pp.removed.push(c.id);
+  ppRender();
+}
+
+function ppSave(btn) {
+  if (!canWrite || !ppDirtyCount() || isBusy(btn)) return;
+  withDots(btn, store.load().then(function (budget) {
+    if (!budget) throw new Error('NO_BUDGET');
+    var b = budget;
+    var gnames = (b.g || []).slice();
+    var gi = function (name) {
+      if (!name) return -1;
+      var i = gnames.indexOf(name);
+      if (i < 0) { gnames.push(name); i = gnames.length - 1; }
+      return i;
+    };
+    pp.newGroups.forEach(gi);
+    pp.removed.forEach(function (id) { b = BudgetSync.deletePlannedCategory(b, id); });
+    pp.cats.forEach(function (c) {
+      if (!ppDirty(c)) return;
+      b = BudgetSync.upsertPlannedCategory(b, { id: c.isNew ? '' : c.id, name: c.name, planned: c.planned, group: gi(c.g) });
+    });
+    var extras = {};
+    if (gnames.length !== (b.g || []).length) extras.g = gnames;
+    if (pp.total !== pp.savedTotal) extras.t = pp.total;
+    if (Object.keys(extras).length) b = BudgetSync.withMeta(b, extras);
+    return store.save(b);
+  }).then(function () {
+    pp.built = false;   // rebuild from what was saved
+    return refresh();
+  }).catch(function (e) {
+    if (e && e.code === 'DUP') return window.alert('Not saved: two categories have the same name. Rename one and press Save changes again.');
+    if (e && e.code === 'NAME') return window.alert('Not saved: a category has no name.');
+    if (e && (e.code === 'FULL' || e.code === 'NEED_CARD')) return window.alert(BudgetSync.saveErrorMessage(e));
+    window.alert(errText(e, 'Could not save. Your changes are still here; please try again.'));
+  }));
+}
+function ppDiscard() {
+  if (!ppDirtyCount()) return;
+  if (!window.confirm('Discard all changes? Amounts, names, and added or deleted categories go back to the last saved version.')) return;
+  pp.built = false;
+  if (currentBudget) renderPlan(currentBudget);
+}
+function ppReset() { pp.built = false; pp.addTo = null; }
+
+function ppRenderUnplanned(budget) {
+  var host = document.getElementById('plan-unplanned');
+  host.textContent = '';
+  var track = pp.track;
+  if (!track.unplannedSpent) {
+    host.appendChild(el('p', { className: 'hint', text: 'No unplanned expenses this period. New expenses can use Other / Unplanned, and older state-report categories stay listed here.' }));
+    return;
+  }
+  var hint = BudgetSync.formatMoney(track.unplannedSpent) + ' without a planned amount.';
+  if (track.unitemized) {
+    hint = BudgetSync.formatMoney(track.unitemized) + ' is Other / unitemized — the part of already-spent not assigned to a category.';
+    if (track.unplannedLogged) hint += ' Another ' + BudgetSync.formatMoney(track.unplannedLogged) + ' was logged without a planned category.';
+  }
+  host.appendChild(el('p', { className: 'hint', text: hint }));
+  var rows = el('div', { className: 'pp-unp' });
+  track.unplannedGroups.forEach(function (row) {
+    var kids = [el('div', { className: 'pp-unp-name', text: row.label }), el('div', { className: 'pp-unp-amt', text: BudgetSync.formatMoney(row.amount) })];
+    if (canWrite && row.label !== PP_UNITEMIZED) {
+      var b = el('button', { type: 'button', className: 'ghost-btn', text: 'Plan it' });
+      b.addEventListener('click', function () { ppAddDialog({ name: String(row.label).slice(0, 40), amount: row.amount }); });
+      kids.push(b);
+    }
+    rows.appendChild(el('div', { className: 'pp-unp-row' }, kids));
+  });
+  host.appendChild(rows);
 }
 
 function renderPlan(budget) {
-  var track = BudgetSync.plannedTracking(budget);
-  text(document.getElementById('plan-biennium'), BudgetSync.formatMoney(track.biennium));
-  text(document.getElementById('plan-total'), BudgetSync.formatMoney(track.totalPlanned));
-  var unalloc = document.getElementById('plan-unallocated');
-  text(unalloc, BudgetSync.formatMoney(track.unallocated));
-  unalloc.className = 'metric-value pill ' + (track.overPlanned ? 'pill-red is-over' : 'pill-green');
-  var warn = document.getElementById('plan-warn');
-  if (track.overPlanned) {
-    warn.hidden = false;
-    text(warn, 'Planned categories add up to ' + BudgetSync.formatMoney(track.totalPlanned) + ', which is ' + BudgetSync.formatMoney(Math.abs(track.unallocated)) + ' more than the biennium budget.');
-  } else {
-    warn.hidden = true;
-    text(warn, '');
-  }
-  text(document.getElementById('plan-note'), 'Unallocated is the biennium budget minus your planned amounts.');
-
-  var list = document.getElementById('plan-list');
-  list.textContent = '';
-  if (!track.categories.length) {
-    list.appendChild(el('div', { className: 'empty-table', text: 'No categories yet. Add one on the right.' }));
-  } else {
-    var i = 0;
-    while (i < track.categories.length) {
-      var row = track.categories[i];
-      if (row.group >= 0 && row.groupName) {
-        var groupIndex = row.group;
-        var groupName = row.groupName;
-        var groupBox = el('div', { className: 'plan-group' });
-        var plannedSum = 0;
-        var spentSum = 0;
-        var items = [];
-        while (i < track.categories.length && track.categories[i].group === groupIndex && track.categories[i].groupName === groupName) {
-          plannedSum += track.categories[i].planned;
-          spentSum += track.categories[i].spent;
-          items.push(track.categories[i]);
-          i += 1;
-        }
-        var sub = BudgetSync.formatMoney(spentSum) + ' spent';
-        if (plannedSum) sub = BudgetSync.formatMoney(spentSum) + ' of ' + BudgetSync.formatMoney(plannedSum);
-        groupBox.appendChild(el('div', { className: 'plan-group-head' }, [
-          el('span', { text: groupName }),
-          el('span', { className: 'subtotal', text: sub })
-        ]));
-        items.forEach(function (item) { appendPlanItem(groupBox, item); });
-        list.appendChild(groupBox);
-      } else {
-        appendPlanItem(list, row);
-        i += 1;
-      }
-    }
-  }
-
-  var unplanned = document.getElementById('plan-unplanned');
-  unplanned.textContent = '';
-  if (!track.unplannedSpent) {
-    unplanned.appendChild(el('p', { className: 'hint', text: 'No unplanned expenses this period. New expenses can use Other / Unplanned, and older state-report categories stay listed here.' }));
-  } else {
-    var unplannedHint = BudgetSync.formatMoney(track.unplannedSpent) + ' without a planned amount.';
-    if (track.unitemized) {
-      unplannedHint = BudgetSync.formatMoney(track.unitemized) + ' is Other / unitemized — the part of already-spent not assigned to a category.';
-      if (track.unplannedLogged) unplannedHint += ' Another ' + BudgetSync.formatMoney(track.unplannedLogged) + ' was logged without a planned category.';
-    }
-    unplanned.appendChild(el('p', { className: 'hint', text: unplannedHint }));
-    renderSpendList(unplanned, track.unplannedGroups, '');
-  }
-
-  fillGroupSelect(budget, editingPlanId ? document.getElementById('plan-group').value : '');
-  var saveBtn = document.getElementById('plan-save');
-  if (saveBtn) saveBtn.disabled = !canWrite;
+  if (!pp.built || !ppDirtyCount()) { ppLoad(budget); pp.built = true; }
+  else ppMergeSpent(budget);
+  ppRender();
+  ppRenderUnplanned(budget);
+  var add = document.getElementById('pp-add-cat');
+  var addG = document.getElementById('pp-add-group');
+  var ed = document.getElementById('pp-bi-edit');
+  [add, addG, ed].forEach(function (b) { if (b) b.hidden = !canWrite; });
 }
 
-function deletePlan(row, btn) {
-  if (!canWrite || !currentBudget) return;
-  var track = BudgetSync.plannedTracking(currentBudget);
-  var current = null;
-  track.categories.forEach(function (item) { if (item.id === row.id) current = item; });
-  var spent = current ? current.spent : 0;
-  var message = spent
-    ? '“' + row.name + '” has expenses totaling ' + BudgetSync.formatMoney(spent) + '. Delete this planned category? Those expenses will be kept and shown as unplanned under the name “' + row.name + '.”'
-    : 'Delete the planned category “' + row.name + '”? This cannot be undone.';
-  if (!window.confirm(message)) return;
-  if (isBusy(btn)) return;
-  withDots(btn, store.load().then(function (budget) {
-    if (!budget) return;
-    return store.save(BudgetSync.deletePlannedCategory(budget, row.id)).then(function () {
-      if (editingPlanId === row.id) resetPlanForm();
-      return refresh();
+(function ppWire() {
+  document.getElementById('pp-add-cat').addEventListener('click', function () { ppAddDialog(null); });
+  document.getElementById('pp-add-group').addEventListener('click', ppGroupDialog);
+  document.getElementById('pp-bi-edit').addEventListener('click', ppTotalDialog);
+  document.getElementById('pp-search').addEventListener('input', function () { pp.q = this.value.trim().toLowerCase(); ppRender(); });
+  Array.prototype.slice.call(document.querySelectorAll('#pp-chips .pp-chip')).forEach(function (b) {
+    b.addEventListener('click', function () {
+      pp.filter = b.getAttribute('data-f');
+      Array.prototype.slice.call(document.querySelectorAll('#pp-chips .pp-chip')).forEach(function (x) { x.classList.toggle('is-on', x === b); });
+      ppRender();
     });
-  }).catch(function (e) {
-    if (e && (e.code === 'FULL' || e.code === 'NEED_CARD')) window.alert(BudgetSync.saveErrorMessage(e));
-    else window.alert(errText(e, 'Could not delete that category. Please try again.'));
-  }));
-}
+  });
+  document.getElementById('pp-toggle').addEventListener('click', function () {
+    var anyOpen = pp.groups.concat(['']).some(function (g) { return pp.open[g] !== false; });
+    pp.groups.concat(['']).forEach(function (g) { pp.open[g] = !anyOpen; });
+    this.textContent = anyOpen ? 'Expand all' : 'Collapse all';
+    ppRender();
+  });
+  document.getElementById('pp-save').addEventListener('click', function () { ppSave(this); });
+  document.getElementById('pp-discard').addEventListener('click', ppDiscard);
+  document.addEventListener('click', ppCloseMenus);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { ppCloseMenus(); ppCloseDialog(); } });
+  document.getElementById('pp-ov').addEventListener('click', function (e) { if (e.target === this) ppCloseDialog(); });
+})();
 
 function renderExpenseTable(wrap, list, emptyText) {
   wrap.textContent = '';
@@ -1091,7 +1404,7 @@ document.getElementById('confirm-reset-btn').addEventListener('click', function 
   if (isBusy(document.getElementById('confirm-reset-btn'))) return;
   withDots(document.getElementById('confirm-reset-btn'), store.save(BudgetSync.startNewPeriod(currentBudget)).then(function () {
     resetExpenseForm();
-    resetPlanForm();
+    ppReset();
     document.title = 'Office Budget';
     showSection('overview');
     return refresh();
@@ -1126,39 +1439,6 @@ if (viewAll) {
 }
 
 
-document.getElementById('plan-form').addEventListener('submit', function (event) {
-  event.preventDefault();
-  var err = document.getElementById('plan-error');
-  BudgetSync.showError(err, '');
-  var name = (document.getElementById('plan-name').value || '').trim();
-  var planned = BudgetSync.parseMoney(document.getElementById('plan-amount').value);
-  var groupVal = document.getElementById('plan-group').value;
-  if (!name) return BudgetSync.showError(err, 'Please enter a category name.');
-  if (!isFinite(planned) || planned < 0) return BudgetSync.showError(err, 'Enter a planned amount of zero or more.');
-  if (isBusy(submitBtn(event))) return;
-  withDots(submitBtn(event), store.load().then(function (budget) {
-    if (!budget) throw new Error('NO_BUDGET');
-    return store.save(BudgetSync.upsertPlannedCategory(budget, {
-      id: editingPlanId || '',
-      name: name,
-      planned: planned,
-      group: groupVal === '' ? -1 : Number(groupVal)
-    }));
-  }).then(function () {
-    resetPlanForm();
-    return refresh();
-  }).catch(function (e) {
-    if (e && e.code === 'DUP') return BudgetSync.showError(err, 'A category with that name already exists.');
-    if (e && e.code === 'NAME') return BudgetSync.showError(err, 'Please enter a category name.');
-    if (e && e.code === 'AMOUNT') return BudgetSync.showError(err, 'Enter a planned amount of zero or more.');
-    if (e && (e.code === 'FULL' || e.code === 'NEED_CARD')) return BudgetSync.showError(err, BudgetSync.saveErrorMessage(e));
-    BudgetSync.showError(err, errText(e, 'Could not save that category. Please try again.'));
-  }));
-});
-
-document.getElementById('plan-cancel').addEventListener('click', resetPlanForm);
-
-
 document.getElementById('restore-cats-btn').addEventListener('click', function () {
   if (!canWrite || !currentBudget) return;
   var ok = window.confirm(
@@ -1171,7 +1451,7 @@ document.getElementById('restore-cats-btn').addEventListener('click', function (
     var restored = BudgetSync.ensureOfficeCategories(budget, { force: true });
     var relinked = BudgetSync.relinkExpenses(restored.budget);
     return store.save(relinked.budget).then(function () {
-      resetPlanForm();
+      ppReset();
       return refresh();
     });
   }).catch(function (err) {
