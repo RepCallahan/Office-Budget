@@ -16,13 +16,13 @@
       @keyframes loader-pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.96); opacity: .85; } }
       @media (prefers-reduced-motion: reduce) { #app-loader .loader-ring, #app-loader .loader-seal img { animation-duration: 3s; } }
     </style>
-    <link rel="stylesheet" href="./css/app.css?v=20261212d">
-    <link rel="stylesheet" href="./css/report.css?v=20261212d">
+    <link rel="stylesheet" href="./css/app.css?v=20261212e">
+    <link rel="stylesheet" href="./css/report.css?v=20261212e">
     <script src="https://p.trellocdn.com/power-up.min.js"></script>
   </head>
   <body>
     <div id="app-loader" role="status" aria-live="polite">
-      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261212d" width="88" height="88" alt=""></div>
+      <div class="loader-seal"><span class="loader-ring"></span><img src="./img/wi-seal-loader.png?v=20261212e" width="88" height="88" alt=""></div>
       <p class="loader-text">Loading budget…</p>
     </div>
     <p id="cloud-error" class="banner banner-over" role="alert" hidden></p>
@@ -51,7 +51,7 @@
       <div id="view-budget" class="view" hidden>
         <aside class="sidebar" aria-label="Budget sections">
           <div class="sidebar-brand">
-            <img class="sidebar-logo" src="./img/wi-seal.png?v=20261212d" width="192" height="200" alt="Wisconsin state seal">
+            <img class="sidebar-logo" src="./img/wi-seal.png?v=20261212e" width="192" height="200" alt="Wisconsin state seal">
             <span class="sidebar-title">Rep. Callahan<span class="sidebar-break"></span> Office Budget</span>
           </div>
           <nav class="sidebar-nav">
@@ -248,6 +248,11 @@
               </section>
               <div id="form-slot-expenses" class="form-slot"></div>
             </div>
+            <section class="panel panel-wide">
+              <h2>Expenses by category</h2>
+              <p class="col-sub">Every logged expense this period, totaled by its category.</p>
+              <div id="expense-categories" class="table-wrap"></div>
+            </section>
           </section>
 
           <section id="section-categories" class="app-section" data-section-panel="categories" hidden>
@@ -255,11 +260,6 @@
               <h2>Spend by category</h2>
               <p class="col-sub">A read-only look at where spending went this period, including amounts already on each category. To plan amounts for the biennium, use the Budget page.</p>
               <div id="category-totals"></div>
-            </section>
-            <section class="panel panel-wide">
-              <h2>Expenses by category</h2>
-              <p class="col-sub">Every logged expense this period, totaled by its category.</p>
-              <div id="expense-categories" class="table-wrap"></div>
             </section>
           </section>
 
@@ -329,7 +329,7 @@
               <button type="button" id="remove-btn" class="ghost-btn danger">Remove budget from this board</button>
               <p class="hint" id="storage-help">Expenses are stored on a Trello card named “Budget Storage 1 – Don't delete (budget data)”. Add that card once, then reopen Office Budget. You can archive the card so it stays off the board — just don’t delete it. If one card fills up, add “Budget Storage 2 – Don't delete (budget data)” the same way.</p>
               <p id="storage-line" class="storage"></p>
-              <p id="app-version" class="version-line">Version 20261212d</p>
+              <p id="app-version" class="version-line">Version 20261212e</p>
               <p id="app-refresh" class="version-line">Last refresh: not yet</p>
             </section>
             </div>
@@ -338,8 +338,8 @@
 
       </div>
     </div>
-    <script src="./js/cloud.js?v=20261212d"></script>
-    <script src="./js/budget.js?v=20261212d"></script>
-    <script src="./js/app.js?v=20261212d"></script>
+    <script src="./js/cloud.js?v=20261212e"></script>
+    <script src="./js/budget.js?v=20261212e"></script>
+    <script src="./js/app.js?v=20261212e"></script>
   </body>
 </html>
