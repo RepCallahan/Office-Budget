@@ -173,7 +173,7 @@ function renderCloud(cap) {
   var google = !!cap.google;
   text($('about-text'), google
     ? 'Logins are kept in office storage, and only people with access to this board can open them. They are not encrypted.'
-    : 'Logins are stored on Password Storage cards on this Trello board and are visible to anyone who has access to the board. They are not encrypted. After you open this app once, you can archive the storage card (or its list) so it stays off the board — do not delete it.');
+    : 'Logins are kept in office storage, and only people with access to this board can open them. They are not encrypted.');
   if (window.OfficeCloud && OfficeCloud.showInfo) OfficeCloud.showInfo('Version ' + Vault.ASSET_VERSION);   // 20261212c: App information
 }
 
