@@ -950,8 +950,7 @@ function completeCard(card) {
     if (!ok) throw new Error('not allowed');
     return Promise.resolve(rest.getToken());
   }).then(function (token) {
-    var q = card.due ? 'dueComplete=true' : (doneListId ? 'idList=' + encodeURIComponent(doneListId) : '');
-    if (!q) throw new Error('nodone');
+    var q = 'dueComplete=true' + (card.due ? '' : '&due=' + encodeURIComponent(new Date().toISOString())); // Trello can only mark a card complete if it has a due date, so a card without one gets today as its due date
     return fetch('https://api.trello.com/1/cards/' + encodeURIComponent(card.id) + '?key=' + TRELLO_KEY + '&token=' + encodeURIComponent(token) + '&' + q, { method: 'PUT' }).then(function (r) { if (!r.ok) throw new Error('http ' + r.status); });
   });
 }
@@ -1045,7 +1044,7 @@ function renderTodo() {
         }).catch(function (e) {
           cb2.checked = false; cb2.disabled = false;
           var m = String(e && e.message || '');
-          toast(m === 'nodone' ? 'This card has no due date and the board has no list named Done, so it could not be marked complete.' : m === 'not allowed' ? 'Trello was not allowed to change this card. Tap the box again and choose Allow.' : 'Could not mark it complete. Try again, or finish it in Trello.');
+          toast(m === 'not allowed' ? 'Trello was not allowed to change this card. Tap the box again and choose Allow.' : 'Could not mark it complete. Try again, or finish it in Trello.');
         });
       });
       box.appendChild(cb2);
