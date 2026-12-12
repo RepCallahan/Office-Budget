@@ -517,3 +517,6 @@ table.v5-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 /* v27: Announcement Details, Acknowledged column */
 .v5-tbl .v27-adm { margin-left: 4px; font-weight: 600; }
 .v5-tbl tr.v27-extra td { background: var(--bg); }
+
+/* Phone alert settings are managed in the Callahan Office Administrator */
+#push-prefs-card,#push-defaults-card,#push-office-card{display:none!important}

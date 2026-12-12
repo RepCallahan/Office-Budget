@@ -2261,9 +2261,11 @@ function deleteReqDialog(id) {
 function rTOSettings() { rTOSettingsBody(); if (setTab === 'notif') loadEmailLog(false); }
 function rTOSettingsBody() {
   var h = '<div class="page-head"><div><h1>Time Off Settings</h1><p class="page-sub">Administrator only.</p></div></div><div class="tabs">' +
-    [['general', 'Team'], ['timeoff', 'Time Off'], ['notif', 'Notifications']].map(function (t) { return '<button type="button" class="chip' + (setTab === t[0] ? ' is-active' : '') + '" data-settab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>';
+    [['general', 'Team'], ['timeoff', 'Time Off']].map(function (t) { return '<button type="button" class="chip' + (setTab === t[0] ? ' is-active' : '') + '" data-settab="' + t[0] + '">' + t[1] + '</button>'; }).join('') + '</div>';
   if (setTab === 'feed') setTab = 'timeoff';
+  if (setTab === 'notif') setTab = 'general';
   if (setTab === 'general') h += setGeneral(); else if (setTab === 'timeoff') h += setTimeOff(); else h += setNotif();
+  h += '<p class="muted small-note" style="margin:14px 0 0">Email and phone notification settings are now managed in the Callahan Office Administrator.</p>';
   h += '<p class="muted small-note" style="margin:14px 0 0">“Subscribe in Outlook (.ics)” is on the <button type="button" class="text-act" data-go="settings">Settings</button> page, where everyone on the staff can copy the calendar link.</p>';
   $('sec-to-settings').innerHTML = h;
   if (setTab === 'notif') renderEmailPreview();
