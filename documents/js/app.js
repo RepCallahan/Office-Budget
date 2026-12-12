@@ -1,6 +1,7 @@
 /* global TrelloPowerUp, Docs */
 'use strict';
-var t = TrelloPowerUp.iframe();
+var TRELLO_KEY = '8a19043424d943ac923ce1fcafef9976'; // public Power-Up API key (not a secret)
+var t = TrelloPowerUp.iframe({ appKey: TRELLO_KEY, appName: 'Office Hub' });
 
 var state = null;      // { records, admin, cardIds, ... }
 var me = null;         // { id, name, username } or null
@@ -938,6 +939,22 @@ function fmtDue(due) {
 function isOverdue(due) { if (!due) return false; var t = new Date(); var ts = t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2); return due < ts; }
 /* v29: Trello cards assigned to the signed-in person show in their to-do list (read-only; they leave the list when completed or archived in Trello) */
 var myCards = [];
+var doneListId = '';
+function trelloAuthed(rest) {
+  return Promise.resolve(rest.isAuthorized()).then(function (ok) { return ok ? true : Promise.resolve(rest.authorize({ scope: 'read,write', expiration: 'never' })).then(function () { return Promise.resolve(rest.isAuthorized()); }); });
+}
+function completeCard(card) {
+  var rest = (typeof t.getRestApi === 'function') ? t.getRestApi() : null;
+  if (!rest) return Promise.reject(new Error('no rest'));
+  return trelloAuthed(rest).then(function (ok) {
+    if (!ok) throw new Error('not allowed');
+    return Promise.resolve(rest.getToken());
+  }).then(function (token) {
+    var q = card.due ? 'dueComplete=true' : (doneListId ? 'idList=' + encodeURIComponent(doneListId) : '');
+    if (!q) throw new Error('nodone');
+    return fetch('https://api.trello.com/1/cards/' + encodeURIComponent(card.id) + '?key=' + TRELLO_KEY + '&token=' + encodeURIComponent(token) + '&' + q, { method: 'PUT' }).then(function (r) { if (!r.ok) throw new Error('http ' + r.status); });
+  });
+}
 function localDay(iso) { var d = new Date(iso); if (isNaN(d.getTime())) return ""; return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
 function loadMyCards() {
   if (!me || !me.id || !t || typeof t.cards !== "function") return Promise.resolve();
@@ -946,6 +963,8 @@ function loadMyCards() {
   return Promise.all([cards, lists]).then(function (r) {
     var names = {}; (Array.isArray(r[1]) ? r[1] : []).forEach(function (l) { if (l && l.id) names[l.id] = l.name; });
     var skip = (state && state.cardIds) || [];
+    doneListId = '';
+    (Array.isArray(r[1]) ? r[1] : []).forEach(function (l) { if (l && l.id && /^\s*(done|completed?|finished)\s*$/i.test(l.name || '') && !doneListId) doneListId = l.id; });
     var out = [];
     (Array.isArray(r[0]) ? r[0] : []).forEach(function (c) {
       if (!c || c.closed || c.dueComplete || skip.indexOf(c.id) >= 0) return;
@@ -1015,6 +1034,21 @@ function renderTodo() {
         tasksSave(all); renderTodo(); toast('Done. Removed from your list.');
       });
       box.appendChild(cb);
+    } else if (it.kind === 'card') {
+      var cb2 = el('input'); cb2.type = 'checkbox'; cb2.setAttribute('aria-label', 'Mark complete on the board: ' + it.title);
+      cb2.addEventListener('change', function () {
+        if (!cb2.checked) return;
+        cb2.disabled = true;
+        completeCard(it.card).then(function () {
+          myCards = myCards.filter(function (x) { return x.id !== it.card.id; });
+          renderTodo(); toast('Done. Marked complete on the board.');
+        }).catch(function (e) {
+          cb2.checked = false; cb2.disabled = false;
+          var m = String(e && e.message || '');
+          toast(m === 'nodone' ? 'This card has no due date and the board has no list named Done, so it could not be marked complete.' : m === 'not allowed' ? 'Trello was not allowed to change this card. Tap the box again and choose Allow.' : 'Could not mark it complete. Try again, or finish it in Trello.');
+        });
+      });
+      box.appendChild(cb2);
     } else {
       var c = el('span', 'todo-auto' + (it.done ? ' on' : ''), it.done ? '✓' : ''); c.setAttribute('aria-hidden', 'true'); box.appendChild(c);
     }

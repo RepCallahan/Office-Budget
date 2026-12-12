@@ -46,4 +46,4 @@ TrelloPowerUp.initialize({
       });
     }).catch(function () { return fallback; });
   }
-});
+}, { appKey: '8a19043424d943ac923ce1fcafef9976', appName: 'Office Hub' });
