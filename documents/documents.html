@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Office Hub</title>
-    <link rel="stylesheet" href="./css/app.css?v=20261212d">
+    <link rel="stylesheet" href="./css/app.css?v=20261212e">
     <link rel="stylesheet" href="./css/timeoff.css?v=20261212c">
     <style>
       /* Loading screen: inline so it paints before any script or stylesheet loads. */
@@ -228,7 +228,7 @@
             <p class="muted" id="app-refresh">Last refresh: not yet</p>
             <div id="cloud-error" class="error" role="alert"></div>
           </div>
-          <div class="card" data-admin-only>
+          <div class="card" id="doc-admin-card" data-admin-only>
             <h2>Document admin</h2>
             <p class="muted" id="admin-text"></p>
             <div class="row-actions" id="admin-actions"></div>
@@ -239,7 +239,7 @@
             <div id="staff-emails-list" class="staff-email-list"></div>
             <p class="muted" id="staff-emails-note">A new person on the board shows up with a blank email until you fill it in, or until they enter it the first time they open Office Hub.</p>
           </div>
-          <div class="card" data-admin-only>
+          <div class="card" id="about-card" data-admin-only>
             <h2>About</h2>
             <p class="muted" id="about-text">Documents open from their shared Drive links. This app keeps the titles, links, signatures, and announcements. Staff see only their own signature and acknowledgements. That is hidden from view, not encrypted.</p>
             <p class="muted">Version <span id="ver"></span></p>

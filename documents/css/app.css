@@ -520,3 +520,6 @@ table.v5-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 
 /* Phone alert settings are managed in the Callahan Office Administrator */
 #push-prefs-card,#push-defaults-card,#push-office-card{display:none!important}
+
+/* Settings keeps only: your notification email, calendar link, storage, app information. Everything else is in the Callahan Office Administrator. */
+#phone-code-card,#doc-admin-card,#staff-emails-card,#to-admin-link-card,#about-card,#demo-removal-card{display:none!important}
