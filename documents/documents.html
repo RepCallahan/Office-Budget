@@ -212,6 +212,7 @@
           <div class="card" id="sysadmin-card" data-admin-only hidden>
             <h2>Callahan Office System Administrator</h2>
             <p class="muted">Opens the system administrator in a new tab.</p>
+            <p class="muted small-note">If your browser cannot open new tabs, go to callahan-office.calvin-callahan.workers.dev/administrator</p>
             <div class="row-actions"><button type="button" class="primary" id="sysadmin-open">Click here</button></div>
           </div>
           <div class="card" id="to-admin-link-card" data-admin-only hidden>
@@ -402,6 +403,7 @@
           <div class="field"><label for="tk-due">Due date <span class="opt">(optional)</span></label><input id="tk-due" type="date"></div>
           <div class="field"><label for="tk-url">Link <span class="opt">(optional)</span></label><input id="tk-url" type="text" maxlength="300" inputmode="url" placeholder="https://..."></div>
         </div>
+        <div class="field" id="tk-prio-wrap"><label for="tk-prio">Priority <span class="opt">(optional, saved on the Trello card)</span></label><select id="tk-prio"><option value="">None</option><option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option></select></div>
         <div class="field"><label>Assign to</label><div class="tk-people" id="tk-people"></div></div>
         <div id="task-form-error" class="error" role="alert"></div>
         <div class="dialog-actions">
@@ -447,6 +449,6 @@
     <script src="./js/cloud.js?v=20261212d"></script>
     <script src="./js/docs.js?v=20261212d"></script>
     <script src="./js/timeoff.js?v=20261212f"></script>
-    <script src="./js/app.js?v=20261212j"></script>
+    <script src="./js/app.js?v=20261212k"></script>
   </body>
 </html>

@@ -495,7 +495,7 @@ function renderSettingsForRole() {
     })).catch(function () { text(err, 'Could not save your email. Try again.'); });
   });
   var sysBtn = $('sysadmin-open');
-  if (sysBtn) sysBtn.addEventListener('click', function () { window.open('https://callahan-office.calvin-callahan.workers.dev/administrator', '_blank', 'noopener'); });
+  if (sysBtn) sysBtn.addEventListener('click', function () { window.open('https://callahan-office.calvin-callahan.workers.dev/administrator', '_blank', 'noopener,noreferrer'); });
   var link = $('to-admin-link');
   if (link) link.addEventListener('click', function () { showSection('to-settings'); });
 })();
@@ -956,6 +956,66 @@ function completeCard(card) {
     return fetch('https://api.trello.com/1/cards/' + encodeURIComponent(card.id) + '?key=' + TRELLO_KEY + '&token=' + encodeURIComponent(token) + '&' + q, { method: 'PUT' }).then(function (r) { if (!r.ok) throw new Error('http ' + r.status); });
   });
 }
+/* v30: assigning a to-do also makes a Trello card: title, note as description, due date, link (attachment and in the description), the people on the card and an optional Priority (Trello Custom Fields) */
+function tkUrl(v) { return v && typeof v === 'object' ? String(v.url || '') : String(v || ''); }   // older to-dos saved the link as an object
+function trelloApi(token, method, path, body) {
+  var url = 'https://api.trello.com/1/' + path + (path.indexOf('?') > 0 ? '&' : '?') + 'key=' + TRELLO_KEY + '&token=' + encodeURIComponent(token);
+  var init = { method: method };
+  if (body) { init.headers = { 'Content-Type': 'application/json' }; init.body = JSON.stringify(body); }
+  return fetch(url, init).then(function (r) { if (!r.ok) throw new Error('Trello ' + r.status); return r.json(); });
+}
+function taskDueIso(d) { var p = String(d || '').split('-'); if (p.length !== 3) return ''; var x = new Date(+p[0], +p[1] - 1, +p[2], 17, 0, 0, 0); return isNaN(x.getTime()) ? '' : x.toISOString(); }
+function priorityField(token, boardId, want) {
+  return trelloApi(token, 'GET', 'boards/' + encodeURIComponent(boardId) + '/customFields').then(function (fs) {
+    var f = null; (Array.isArray(fs) ? fs : []).forEach(function (x) { if (!f && x && x.type === 'list' && /^priority$/i.test(x.name || '')) f = x; });
+    if (f) return f;
+    return trelloApi(token, 'POST', 'customFields', { idModel: boardId, modelType: 'board', name: 'Priority', type: 'list', pos: 'bottom', display_cardFront: true,
+      options: [{ value: { text: 'High' }, color: 'red', pos: 16384 }, { value: { text: 'Medium' }, color: 'orange', pos: 32768 }, { value: { text: 'Low' }, color: 'green', pos: 49152 }] });
+  }).then(function (f) {
+    var opt = null; (f.options || []).forEach(function (o) { if (!opt && o && o.value && String(o.value.text).toLowerCase() === want.toLowerCase()) opt = o; });
+    if (!opt) throw new Error('no priority option');
+    return { field: f.id, option: opt.id };
+  });
+}
+function createTaskCard(task, prio) {
+  var rest = (typeof t.getRestApi === 'function') ? t.getRestApi() : null;
+  if (!rest) return;
+  var token, boardId, cardId = '';
+  return trelloAuthed(rest).then(function (ok) {
+    if (!ok) throw new Error('not allowed');
+    return Promise.resolve(rest.getToken());
+  }).then(function (tk) {
+    token = tk;
+    var ctx = (typeof t.getContext === 'function') ? t.getContext() : {};
+    boardId = ctx && ctx.board;
+    if (!boardId) throw new Error('no board');
+    return trelloApi(token, 'GET', 'boards/' + encodeURIComponent(boardId) + '/lists?filter=open&fields=name');
+  }).then(function (ls) {
+    ls = Array.isArray(ls) ? ls : [];
+    var pick = null;
+    ls.forEach(function (l) { if (!pick && /^\s*to[\s-]*do( list)?\s*$/i.test(l.name || '')) pick = l; });
+    if (!pick) ls.forEach(function (l) { if (!pick && /to[\s-]*do/i.test(l.name || '')) pick = l; });
+    if (!pick) pick = ls[0];
+    if (!pick) throw new Error('no list');
+    var tu = tkUrl(task.url);
+    var desc = (task.note || '') + (tu ? ((task.note ? '\n\n' : '') + 'Link: ' + tu) : '');
+    var body = { idList: pick.id, name: task.title, desc: desc, idMembers: (task.assignees || []).join(','), pos: 'top' };
+    var due = taskDueIso(task.due); if (due) body.due = due;
+    return trelloApi(token, 'POST', 'cards', body);
+  }).then(function (c) {
+    cardId = c.id;
+    var steps = [];
+    if (tkUrl(task.url)) steps.push(trelloApi(token, 'POST', 'cards/' + encodeURIComponent(cardId) + '/attachments', { url: tkUrl(task.url), name: task.title }).catch(function () {}));
+    if (prio) steps.push(priorityField(token, boardId, prio).then(function (p) { return trelloApi(token, 'PUT', 'cards/' + encodeURIComponent(cardId) + '/customField/' + encodeURIComponent(p.field) + '/item', { idValue: p.option }); }).catch(function () { toast('The card was made, but the priority could not be set.'); }));
+    return Promise.all(steps).then(function () { return c; });
+  }).then(function (c) {
+    var all = tasks(); all.forEach(function (k) { if (k.id === task.id) { k.cardId = c.id; k.cardUrl = c.shortUrl || c.url || ''; } });
+    tasksSave(all); renderTodo(); loadMyCards();
+    toast('Trello card made');
+  }).catch(function (e) {
+    toast('To-do saved, but the Trello card could not be made (' + String(e && e.message || 'error') + ').');
+  });
+}
 function localDay(iso) { var d = new Date(iso); if (isNaN(d.getTime())) return ""; return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
 function loadMyCards() {
   if (!me || !me.id || !t || typeof t.cards !== "function") return Promise.resolve();
@@ -997,6 +1057,7 @@ function myTodoItems() {
   });
   tasks().forEach(function (k) {
     if ((k.assignees || []).indexOf(me.id) < 0) return;
+    if (k.cardId) return;   // this to-do has its own Trello card, which shows in the list below
     var done = !!(k.done && k.done[me.id]);
     var bits = [];
     if (k.due) bits.push((isOverdue(k.due) && !done ? 'Overdue · ' : '') + 'Due ' + fmtDue(k.due));
@@ -1070,8 +1131,8 @@ function renderTodo() {
       var oc = el("button", "ghost sm", "Open card"); oc.type = "button";
       oc.addEventListener("click", function () { try { if (typeof t.showCard === "function") { t.showCard(it.card.id); return; } } catch (e) {} if (it.card.url) window.open(it.card.url, "_blank", "noopener"); });
       acts.appendChild(oc);
-    } else if (it.task.url) {
-      var a = el('a', 'text-act', 'Open link'); a.href = it.task.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; acts.appendChild(a);
+    } else if (tkUrl(it.task.url)) {
+      var a = el('a', 'text-act', 'Open link'); a.href = tkUrl(it.task.url); a.target = '_blank'; a.rel = 'noopener noreferrer'; acts.appendChild(a);
     }
     li.appendChild(acts);
     ul.appendChild(li);
@@ -1115,7 +1176,7 @@ function openTaskForm(id) {
   taskEditId = k ? k.id : null;
   text($('task-form-title'), k ? 'Edit to-do' : 'Assign a to-do');
   text($('tk-save'), k ? 'Save' : 'Assign');
-  $('tk-title').value = k ? k.title : ''; $('tk-note').value = k ? (k.note || '') : ''; $('tk-due').value = k ? (k.due || '') : ''; $('tk-url').value = k ? (k.url || '') : '';
+  $('tk-title').value = k ? k.title : ''; $('tk-note').value = k ? (k.note || '') : ''; $('tk-due').value = k ? (k.due || '') : ''; $('tk-url').value = k ? tkUrl(k.url) : '';
   var box = $('tk-people'); box.textContent = '';
   (members || []).forEach(function (m) {
     var lab = el('label', 'check tk-person');
@@ -1123,6 +1184,7 @@ function openTaskForm(id) {
     lab.appendChild(cb); lab.appendChild(avatarEl(m, 'todo-av')); lab.appendChild(el('span', null, m.name || 'Member'));
     box.appendChild(lab);
   });
+  if ($('tk-prio')) { $('tk-prio').value = ''; $('tk-prio-wrap').hidden = !!k; }   // priority is set when the to-do is first assigned (it makes the Trello card)
   text($('task-form-error'), '');
   $('task-overlay').hidden = false;
   setTimeout(function () { $('tk-title').focus(); }, 0);
@@ -1136,12 +1198,15 @@ if ($('task-form')) {
     var who = Array.prototype.map.call($('tk-people').querySelectorAll('input:checked'), function (x) { return x.value; });
     if (!title) { text($('task-form-error'), 'Enter the to-do.'); $('tk-title').focus(); return; }
     if (!who.length) { text($('task-form-error'), 'Pick at least one person.'); return; }
-    if (url) { var nu = Docs.normalizeUrl(url); if (!nu) { text($('task-form-error'), 'Enter a full link that starts with https://'); return; } url = nu; }
+    if (url) { var nu = Docs.normalizeUrl(url); if (!nu || nu.error || !nu.url) { text($('task-form-error'), (nu && nu.error) || 'Enter a full link that starts with https://'); return; } url = nu.url; }
     if (!window.OfficeTimeOff || !window.OfficeTimeOff.loaded()) { text($('task-form-error'), 'Office Hub storage isn’t ready yet. Try again in a moment.'); return; }
     var all = tasks();
     if (taskEditId) all.forEach(function (k) { if (k.id === taskEditId) { k.title = title; k.note = $('tk-note').value.trim(); k.due = $('tk-due').value; k.url = url; k.assignees = who; Object.keys(k.done || {}).forEach(function (id) { if (who.indexOf(id) < 0) delete k.done[id]; }); } });
-    else all.unshift({ id: 'tk' + Date.now(), title: title, note: $('tk-note').value.trim(), due: $('tk-due').value, url: url, assignees: who, done: {}, by: me && me.id, created: new Date().toISOString() });
+    var newTask = null;
+    if (!taskEditId) { newTask = { id: 'tk' + Date.now(), title: title, note: $('tk-note').value.trim(), due: $('tk-due').value, url: url, assignees: who, done: {}, by: me && me.id, created: new Date().toISOString() }; all.unshift(newTask); }
+    var prio = $('tk-prio') ? $('tk-prio').value : '';
     tasksSave(all); $('task-overlay').hidden = true; renderTodo();
+    if (newTask) createTaskCard(newTask, prio);
     toast(taskEditId ? 'To-do saved' : 'To-do assigned to ' + who.length + (who.length === 1 ? ' person' : ' people'));
     taskEditId = null;
   });
