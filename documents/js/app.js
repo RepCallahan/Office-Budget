@@ -936,6 +936,31 @@ function fmtDue(due) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 function isOverdue(due) { if (!due) return false; var t = new Date(); var ts = t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2); return due < ts; }
+/* v29: Trello cards assigned to the signed-in person show in their to-do list (read-only; they leave the list when completed or archived in Trello) */
+var myCards = [];
+function localDay(iso) { var d = new Date(iso); if (isNaN(d.getTime())) return ""; return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
+function loadMyCards() {
+  if (!me || !me.id || !t || typeof t.cards !== "function") return Promise.resolve();
+  var cards = Promise.resolve().then(function () { return t.cards("id", "name", "closed", "idMembers", "due", "dueComplete", "url", "idList"); }).catch(function () { return []; });
+  var lists = Promise.resolve().then(function () { return typeof t.lists === "function" ? t.lists("id", "name") : []; }).catch(function () { return []; });
+  return Promise.all([cards, lists]).then(function (r) {
+    var names = {}; (Array.isArray(r[1]) ? r[1] : []).forEach(function (l) { if (l && l.id) names[l.id] = l.name; });
+    var skip = (state && state.cardIds) || [];
+    var out = [];
+    (Array.isArray(r[0]) ? r[0] : []).forEach(function (c) {
+      if (!c || c.closed || c.dueComplete || skip.indexOf(c.id) >= 0) return;
+      if ((c.idMembers || []).indexOf(me.id) < 0) return;
+      var ln = names[c.idList] || "";
+      if (/^\s*(done|completed?|finished)\s*$/i.test(ln)) return;
+      out.push({ id: c.id, name: c.name || "Untitled card", due: c.due ? localDay(c.due) : "", list: ln, url: c.url || "" });
+    });
+    var before = JSON.stringify(myCards);
+    myCards = out;
+    if (JSON.stringify(out) !== before) renderTodo();
+  }).catch(function () {});
+}
+setInterval(function () { if (!document.hidden && me) loadMyCards(); }, 120000);
+document.addEventListener("visibilitychange", function () { if (!document.hidden && me) loadMyCards(); });
 function myTodoItems() {
   var out = [];
   if (!me || !me.id || !state) return out;
@@ -956,6 +981,12 @@ function myTodoItems() {
     if (k.due) bits.push((isOverdue(k.due) && !done ? 'Overdue · ' : '') + 'Due ' + fmtDue(k.due));
     bits.push('From ' + memberById(k.by).name);
     out.push({ kind: 'task', key: 't' + k.id, title: k.title, note: k.note, sub: bits.join(' · '), overdue: isOverdue(k.due) && !done, done: done, task: k });
+  });
+  myCards.forEach(function (c) {
+    var bits = ["Trello card"];
+    if (c.list) bits.push(c.list);
+    if (c.due) bits.push((isOverdue(c.due) ? "Overdue · " : "") + "Due " + fmtDue(c.due));
+    out.push({ kind: "card", key: "c" + c.id, title: c.name, sub: bits.join(" · "), overdue: isOverdue(c.due), done: false, card: c });
   });
   return out.filter(function (x) { return !x.done; }); // v18: done items leave your list
 }
@@ -999,6 +1030,10 @@ function renderTodo() {
     } else if (it.kind === 'ack') {
       acts.appendChild(textAct('View', '', function () { showSection('announcements'); }));
       if (!it.done) { var ab = el('button', 'ghost sm', 'Acknowledge'); ab.type = 'button'; ab.addEventListener('click', function () { acknowledge(it.ann.id, null, ab); }); acts.appendChild(ab); }
+    } else if (it.kind === "card") {
+      var oc = el("button", "ghost sm", "Open card"); oc.type = "button";
+      oc.addEventListener("click", function () { try { if (typeof t.showCard === "function") { t.showCard(it.card.id); return; } } catch (e) {} if (it.card.url) window.open(it.card.url, "_blank", "noopener"); });
+      acts.appendChild(oc);
     } else if (it.task.url) {
       var a = el('a', 'text-act', 'Open link'); a.href = it.task.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; acts.appendChild(a);
     }
@@ -1817,6 +1852,7 @@ t.render(function () {
   }).then(function () {
     if (me) Docs.rememberOpen(t, state.records, me.id);
     renderAll();
+    loadMyCards();
     renderSidebarUser(); // signed-in member at the bottom of the sidebar
     if (BOOT && BOOT.to && BOOT.to.ok && window.OfficeTimeOff && window.OfficeTimeOff.prime) window.OfficeTimeOff.prime(BOOT.cfg, BOOT.to);
     if (window.OfficeTimeOff) window.OfficeTimeOff.ready(); // Time Off: loads office-wide data from office storage
