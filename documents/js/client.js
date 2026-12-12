@@ -10,7 +10,32 @@ function loadMemo(t, boardId) {
   p.then(null, function () { if (ALERT_MEMO.p === p) ALERT_MEMO = { at: 0, id: '', p: null }; });
   return p;
 }
+/* Our own card priority (replaces the ROKDAI Power-Up): one value per card, saved with the card, shown as a badge */
+var PRIO_COLOR = { High: 'red', Medium: 'orange', Low: 'green' };
+function prioBadges(t) {
+  return t.get('card', 'shared', 'prio').then(function (p) {
+    return PRIO_COLOR[p] ? [{ text: p, color: PRIO_COLOR[p], refresh: 10 }] : [];
+  }).catch(function () { return []; });
+}
+function prioPopup(t) {
+  return t.get('card', 'shared', 'prio').then(function (cur) {
+    var items = ['High', 'Medium', 'Low'].map(function (v) {
+      return { text: (cur === v ? '✓ ' : '') + v, callback: function (t2) { return t2.set('card', 'shared', 'prio', v).then(function () { return t2.closePopup(); }); } };
+    });
+    items.push({ text: 'None', callback: function (t2) { return t2.remove('card', 'shared', 'prio').then(function () { return t2.closePopup(); }); } });
+    return t.popup({ title: 'Priority', items: items });
+  });
+}
 TrelloPowerUp.initialize({
+  'card-badges': prioBadges,
+  'card-detail-badges': function (t) {
+    return t.get('card', 'shared', 'prio').then(function (p) {
+      return [{ title: 'Priority', text: PRIO_COLOR[p] ? p : 'Not set', color: PRIO_COLOR[p] || null, callback: prioPopup }];
+    }).catch(function () { return []; });
+  },
+  'card-buttons': function () {
+    return [{ icon: Docs.iconUrl(), text: 'Priority', callback: prioPopup }];
+  },
   'board-buttons': function (t) {
     var fallback = [{
       icon: Docs.iconUrl(),
