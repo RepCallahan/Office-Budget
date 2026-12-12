@@ -523,3 +523,9 @@ table.v5-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 
 /* Settings keeps only: your notification email, calendar link, storage, app information. Everything else is in the Callahan Office Administrator. */
 #phone-code-card,#doc-admin-card,#staff-emails-card,#to-admin-link-card,#about-card,#demo-removal-card{display:none!important}
+
+/* Priority chip next to a card's title in the to-do list (our own priority, same colors as the card badge) */
+.prio-chip { display: inline-block; margin-left: 8px; padding: 1px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; line-height: 1.5; vertical-align: 1px; border: 1px solid transparent; }
+.prio-high { color: #b3261e; background: #fdecea; border-color: #f3c3bf; }
+.prio-medium { color: #8a5300; background: #fff3e0; border-color: #f2d3a0; }
+.prio-low { color: #1e6b3a; background: #e8f5ec; border-color: #bfe0ca; }

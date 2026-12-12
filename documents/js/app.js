@@ -965,18 +965,6 @@ function trelloApi(token, method, path, body) {
   return fetch(url, init).then(function (r) { if (!r.ok) throw new Error('Trello ' + r.status); return r.json(); });
 }
 function taskDueIso(d) { var p = String(d || '').split('-'); if (p.length !== 3) return ''; var x = new Date(+p[0], +p[1] - 1, +p[2], 17, 0, 0, 0); return isNaN(x.getTime()) ? '' : x.toISOString(); }
-function priorityField(token, boardId, want) {
-  return trelloApi(token, 'GET', 'boards/' + encodeURIComponent(boardId) + '/customFields').then(function (fs) {
-    var f = null; (Array.isArray(fs) ? fs : []).forEach(function (x) { if (!f && x && x.type === 'list' && /^priority$/i.test(x.name || '')) f = x; });
-    if (f) return f;
-    return trelloApi(token, 'POST', 'customFields', { idModel: boardId, modelType: 'board', name: 'Priority', type: 'list', pos: 'bottom', display_cardFront: true,
-      options: [{ value: { text: 'High' }, color: 'red', pos: 16384 }, { value: { text: 'Medium' }, color: 'orange', pos: 32768 }, { value: { text: 'Low' }, color: 'green', pos: 49152 }] });
-  }).then(function (f) {
-    var opt = null; (f.options || []).forEach(function (o) { if (!opt && o && o.value && String(o.value.text).toLowerCase() === want.toLowerCase()) opt = o; });
-    if (!opt) throw new Error('no priority option');
-    return { field: f.id, option: opt.id };
-  });
-}
 function createTaskCard(task, prio) {
   var rest = (typeof t.getRestApi === 'function') ? t.getRestApi() : null;
   if (!rest) return;
@@ -1006,7 +994,7 @@ function createTaskCard(task, prio) {
     cardId = c.id;
     var steps = [];
     if (tkUrl(task.url)) steps.push(trelloApi(token, 'POST', 'cards/' + encodeURIComponent(cardId) + '/attachments', { url: tkUrl(task.url), name: task.title }).catch(function () {}));
-    if (prio) steps.push(priorityField(token, boardId, prio).then(function (p) { return trelloApi(token, 'PUT', 'cards/' + encodeURIComponent(cardId) + '/customField/' + encodeURIComponent(p.field) + '/item', { idValue: p.option }); }).catch(function () { toast('The card was made, but the priority could not be set.'); }));
+    if (prio) steps.push(Promise.resolve(t.set(cardId, 'shared', 'prio', prio)).catch(function () {}));   // our own priority (shows as a badge on the card)
     return Promise.all(steps).then(function () { return c; });
   }).then(function (c) {
     var all = tasks(); all.forEach(function (k) { if (k.id === task.id) { k.cardId = c.id; k.cardUrl = c.shortUrl || c.url || ''; } });
@@ -1017,6 +1005,7 @@ function createTaskCard(task, prio) {
   });
 }
 function localDay(iso) { var d = new Date(iso); if (isNaN(d.getTime())) return ""; return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
+var PRIO_RANK = { High: 1, Medium: 2, Low: 3 };
 function loadMyCards() {
   if (!me || !me.id || !t || typeof t.cards !== "function") return Promise.resolve();
   var cards = Promise.resolve().then(function () { return t.cards("id", "name", "closed", "members", "due", "dueComplete", "url", "idList"); }).catch(function () { return []; });
@@ -1035,9 +1024,14 @@ function loadMyCards() {
       if (/^\s*(done|completed?|finished)\s*$/i.test(ln)) return;
       out.push({ id: c.id, name: c.name || "Untitled card", due: (c.due && !/\.042Z$/.test(c.due)) ? localDay(c.due) : "", list: ln, url: c.url || "" });
     });
-    var before = JSON.stringify(myCards);
-    myCards = out;
-    if (JSON.stringify(out) !== before) renderTodo();
+    return Promise.all(out.map(function (c) {
+      return Promise.resolve().then(function () { return t.get(c.id, 'shared', 'prio'); }).then(function (v) { c.prio = PRIO_RANK[v] ? v : ''; }).catch(function () { c.prio = ''; });
+    })).then(function () {
+      out.sort(function (a, b) { return (PRIO_RANK[a.prio] || 9) - (PRIO_RANK[b.prio] || 9); });   // High first, then Medium, Low, no priority (stable)
+      var before = JSON.stringify(myCards);
+      myCards = out;
+      if (JSON.stringify(out) !== before) renderTodo();
+    });
   }).catch(function () {});
 }
 setInterval(function () { if (!document.hidden && me) loadMyCards(); }, 120000);
@@ -1068,7 +1062,7 @@ function myTodoItems() {
     var bits = ["Trello card"];
     if (c.list) bits.push(c.list);
     if (c.due) bits.push((isOverdue(c.due) ? "Overdue · " : "") + "Due " + fmtDue(c.due));
-    out.push({ kind: "card", key: "c" + c.id, title: c.name, sub: bits.join(" · "), overdue: isOverdue(c.due), done: false, card: c });
+    out.push({ kind: "card", key: "c" + c.id, title: c.name, sub: bits.join(" · "), overdue: isOverdue(c.due), done: false, card: c, prio: c.prio || '' });
   });
   return out.filter(function (x) { return !x.done; }); // v18: done items leave your list
 }
@@ -1116,7 +1110,9 @@ function renderTodo() {
     }
     li.appendChild(box);
     var body = el('div', 'todo-body');
-    body.appendChild(el('div', 'todo-text', it.title));
+    var tt = el('div', 'todo-text', it.title);
+    if (it.prio) tt.appendChild(el('span', 'prio-chip prio-' + it.prio.toLowerCase(), it.prio));
+    body.appendChild(tt);
     if (it.note) body.appendChild(el('div', 'todo-note', it.note));
     body.appendChild(el('div', 'todo-sub' + (it.overdue ? ' red' : ''), it.sub));
     li.appendChild(body);
