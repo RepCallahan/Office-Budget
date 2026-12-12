@@ -494,6 +494,8 @@ function renderSettingsForRole() {
       renderSettingsForRole();
     })).catch(function () { text(err, 'Could not save your email. Try again.'); });
   });
+  var sysBtn = $('sysadmin-open');
+  if (sysBtn) sysBtn.addEventListener('click', function () { window.open('https://callahan-office.calvin-callahan.workers.dev/administrator', '_blank', 'noopener'); });
   var link = $('to-admin-link');
   if (link) link.addEventListener('click', function () { showSection('to-settings'); });
 })();
