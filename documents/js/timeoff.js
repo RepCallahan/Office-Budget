@@ -1060,7 +1060,7 @@ function bindNewReq() {
     var rv2 = ruleViolation(p, d, nDays);
     if (rv2 && !isAdmin()) { err.textContent = rv2.charAt(0).toUpperCase() + rv2.slice(1) + ' Ask an admin if you need an exception.'; return; }
     if (!polFor(p, st.me)) { err.textContent = 'This policy isn’t assigned to you.'; return; }   // v33
-    if (hasBal(st.me, p) && !p.neg && balance(st.me, p.id, d.start).remaining - nDays < 0 && !isAdmin()) { err.textContent = 'Not enough ' + p.name + ' left for this request. An admin can add a balance adjustment if needed.'; return; }
+    if (hasBal(st.me, p) && !p.neg && balance(st.me, p.id, d.start).remaining - nDays < 0 && !isAdmin()) { err.textContent = 'Not enough ' + p.name + ' left for this request. An admin can set their hours in Approvals › Staff balances.'; return; }
     if (clash) { err.textContent = 'This overlaps your ' + pol(clash.pol).name + ' request for ' + fRange(clash.start, clash.end) + (clash.mode === 'custom' ? ' (' + tlabel(clash) + ')' : '') + '.'; return; }
     var auto27 = !p.approvals || (!!p.adminOnly && isAdmin());   // v27: an admin's own request on an admin-only policy is approved right away
     var r = { id: uid(), emp: d.emp, pol: d.pol, start: d.start, end: d.end, mode: d.mode, from: d.from, to: d.to, hrs: d.hrs, reason: d.reason, status: auto27 ? 'approved' : 'pending', submitted: new Date().toISOString(), by: null, at: auto27 ? new Date().toISOString() : null, note: '', auto: auto27 };   // v27
@@ -2410,13 +2410,14 @@ function setTimeOff() {
   if (!shownH.length) h += '<tr><td colspan="4" class="sub">No holidays in this year.</td></tr>';
   h += '</tbody></table></div></div>';
   h += ddCardHtml();   // v20
-  h += '<div class="card"><div class="card-head"><h2>Balance adjustments</h2></div><p class="muted" style="margin:0 0 8px">Add or subtract hours for a person’s policy balance (up to 3 decimals). Use a negative number to subtract. To type the hours someone has now from HR, use Approvals › Staff balances. Comp time earned is in Approvals › Comp Time Earned.</p><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Employee</th><th>Policy</th><th class="num">Hours</th><th>Note</th><th>Date</th><th></th></tr></thead><tbody>';
-  st.adjustments.forEach(function (a) {
-    var am = adjMh(a);
-    h += '<tr><td><b>' + esc(emp(a.emp).name) + '</b></td><td>' + esc(pol(a.pol) ? pol(a.pol).name : '—') + '</td><td class="num"' + (am < 0 ? ' style="color:var(--red);font-weight:600"' : '') + '>' + (am > 0 ? '+' : '') + mhStr(am) + '</td><td>' + esc(a.note || '—') + '</td><td class="sub">' + fShort(a.date) + '</td><td class="acts">' + iconBtn('adj-del', a.id, 'Delete adjustment', ICO_DEL, true) + '</td></tr>';
-  });
-  if (!st.adjustments.length) h += '<tr><td colspan="6" class="sub">No adjustments.</td></tr>';
-  h += '</tbody></table></div><div class="inline-form"><div class="field"><label for="ad-emp">Employee</label><select id="ad-emp">' + st.staff.map(function (e) { return '<option value="' + e.id + '">' + esc(e.name) + '</option>'; }).join('') + '</select></div><div class="field"><label for="ad-pol">Policy</label><select id="ad-pol">' + st.policies.map(function (p) { return '<option value="' + p.id + '">' + esc(p.name) + '</option>'; }).join('') + '</select></div><div class="field" style="flex:0 0 110px"><label for="ad-days">Hours</label><input type="text" inputmode="decimal" id="ad-days" placeholder="-1.5"></div><div class="field"><label for="ad-note">Note</label><input type="text" id="ad-note" placeholder="Reason"></div><button type="button" class="primary" id="ad-add">Add adjustment</button></div></div>';
+  if (st.adjustments.length) {
+    h += '<div class="card"><div class="card-head"><h2>Earlier balance adjustments</h2></div><p class="muted" style="margin:0 0 8px">These older adjustments still count toward balances. To set the hours someone has now, use Approvals › Staff balances › Set hours. You can delete an adjustment here.</p><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Employee</th><th>Policy</th><th class="num">Hours</th><th>Note</th><th>Date</th><th></th></tr></thead><tbody>';
+    st.adjustments.forEach(function (a) {
+      var am = adjMh(a);
+      h += '<tr><td><b>' + esc(emp(a.emp).name) + '</b></td><td>' + esc(pol(a.pol) ? pol(a.pol).name : '—') + '</td><td class="num"' + (am < 0 ? ' style="color:var(--red);font-weight:600"' : '') + '>' + (am > 0 ? '+' : '') + mhStr(am) + '</td><td>' + esc(a.note || '—') + '</td><td class="sub">' + fShort(a.date) + '</td><td class="acts">' + iconBtn('adj-del', a.id, 'Delete adjustment', ICO_DEL, true) + '</td></tr>';
+    });
+    h += '</tbody></table></div></div>';
+  }
   h += hcCard();
   return h;
 }
