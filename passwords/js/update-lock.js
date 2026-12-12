@@ -1,5 +1,6 @@
 /* Update screen. When the office server is in update mode it answers every request with code UPDATING.
    This file shows the "System update in progress" screen over the app and reloads it when update mode ends.
+   It also times how long the app takes from opening until its data has finished syncing and reports that number (no personal data).
    It must be the first script on the page so it can watch every request to the office server. */
 (function () {
   'use strict';
@@ -10,6 +11,34 @@
   var SEAL = 'https://repcallahan.github.io/Office-Budget/img/wi-seal.png';
   var realFetch = root.fetch;
   var shown = false;
+
+  var inflight = 0, gotOk = false, reported = false, lastEnd = 0, quiet = null;
+
+  function appName() {
+    var p = String(root.location && root.location.pathname || '').toLowerCase();
+    if (p.indexOf('/district-day/') > -1) return p.indexOf('/app/') > -1 ? 'phone' : 'dd';
+    if (p.indexOf('/passwords/') > -1) return 'passwords';
+    if (p.indexOf('/documents/') > -1) return 'hub';
+    return 'budget';
+  }
+
+  function maybeReport() {
+    if (reported || shown || inflight > 0 || !gotOk) return;
+    reported = true;
+    var ms = Math.round(lastEnd);
+    if (!(ms >= 0 && ms <= 120000)) return;
+    try {
+      realFetch.call(root, 'https://' + HOST + '/', { method: 'POST', credentials: 'omit', keepalive: true, body: JSON.stringify({ a: 'load.report', app: appName(), ms: ms }) }).catch(function () { });
+    } catch (e) { }
+  }
+
+  function noteEnd(ok) {
+    inflight = Math.max(0, inflight - 1);
+    try { lastEnd = root.performance.now(); } catch (e) { lastEnd = 0; }
+    if (ok) gotOk = true;
+    if (quiet) clearTimeout(quiet);
+    quiet = setTimeout(maybeReport, 1000);
+  }
 
   function isUpdating(t) {
     return typeof t === 'string' && t.length < 400 && t.indexOf('"UPDATING"') > -1;
@@ -65,9 +94,15 @@
     var url = '';
     try { url = typeof input === 'string' ? input : (input && input.url) || String(input || ''); } catch (e) { }
     if (url.indexOf(HOST) < 0) return p;
+    inflight++;
     return p.then(function (r) {
-      try { r.clone().text().then(function (t) { if (isUpdating(t)) show(); }, function () { }); } catch (e) { }
+      try {
+        r.clone().text().then(function (t) {
+          if (isUpdating(t)) show();
+          noteEnd(!!(r.ok && t.indexOf('"ok":false') < 0));
+        }, function () { noteEnd(false); });
+      } catch (e) { noteEnd(false); }
       return r;
-    });
+    }, function (err) { noteEnd(false); throw err; });
   };
 })();
