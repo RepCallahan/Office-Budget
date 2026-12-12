@@ -941,7 +941,7 @@ var myCards = [];
 function localDay(iso) { var d = new Date(iso); if (isNaN(d.getTime())) return ""; return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2); }
 function loadMyCards() {
   if (!me || !me.id || !t || typeof t.cards !== "function") return Promise.resolve();
-  var cards = Promise.resolve().then(function () { return t.cards("id", "name", "closed", "idMembers", "due", "dueComplete", "url", "idList"); }).catch(function () { return []; });
+  var cards = Promise.resolve().then(function () { return t.cards("id", "name", "closed", "members", "due", "dueComplete", "url", "idList"); }).catch(function () { return []; });
   var lists = Promise.resolve().then(function () { return typeof t.lists === "function" ? t.lists("id", "name") : []; }).catch(function () { return []; });
   return Promise.all([cards, lists]).then(function (r) {
     var names = {}; (Array.isArray(r[1]) ? r[1] : []).forEach(function (l) { if (l && l.id) names[l.id] = l.name; });
@@ -949,7 +949,8 @@ function loadMyCards() {
     var out = [];
     (Array.isArray(r[0]) ? r[0] : []).forEach(function (c) {
       if (!c || c.closed || c.dueComplete || skip.indexOf(c.id) >= 0) return;
-      if ((c.idMembers || []).indexOf(me.id) < 0) return;
+      var ids = (c.members || []).map(function (m) { return m && (m.id || m); }).concat(c.idMembers || []);
+      if (ids.indexOf(me.id) < 0) return;
       var ln = names[c.idList] || "";
       if (/^\s*(done|completed?|finished)\s*$/i.test(ln)) return;
       out.push({ id: c.id, name: c.name || "Untitled card", due: c.due ? localDay(c.due) : "", list: ln, url: c.url || "" });
