@@ -36,7 +36,7 @@
     var html = '<div class="b" role="status" aria-live="polite"><div class="o"><b>Office of Rep. Calvin Callahan</b>Wisconsin State Assembly &middot; District 35</div><div class="r"></div>' +
       '<div class="w"><div class="g"><img src="' + SEAL + '" alt="Wisconsin coat of arms" onerror="this.style.display=\'none\'"><div class="k"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div></div>' +
       '<div class="t"><h1>System update in progress</h1><p>This application is locked while an update is completed. Saving is turned off to protect your data. It will open on its own when the update is finished.</p>' +
-      '<div class="l"><i></i></div><div class="s"><span class="d"></span> Access temporarily restricted</div></div></div><div class="f">No action is needed. Please do not close this window.</div></div>';
+      '<div class="l"><i></i></div><div class="s"><span class="d"></span> Access temporarily restricted</div></div></div><div class="f">No action is needed.</div></div>';
     function mount() {
       var st = document.createElement('style');
       st.textContent = css;
