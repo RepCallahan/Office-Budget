@@ -1024,7 +1024,7 @@ function createTaskCard(task, prio) {
     var steps = [];
     if (tkUrl(task.url)) steps.push(trelloApi(token, 'POST', 'cards/' + encodeURIComponent(cardId) + '/attachments', { url: tkUrl(task.url), name: task.title }).catch(function () {}));
     if (prio) steps.push(savePriority(cardId, prio).then(function (r) { prioOk = r.ok; prioWhy = r.why; }));   // our own priority (shows as a badge on the card); retried because Trello can take a few seconds to know a card made through its back door
-    return Promise.all(steps).then(function () { return c; });
+    return Promise.all(steps).then(function () { try { fetch('https://callahan-office.calvin-callahan.workers.dev/prio-sort', { method: 'POST', mode: 'no-cors', body: '{"ping":1}' }).catch(function () {}); } catch (e) {} return c; });   // the office server sorts the lists right away
   }).then(function (c) {
     var all = tasks(); all.forEach(function (k) { if (k.id === task.id) { k.cardId = c.id; k.cardUrl = c.shortUrl || c.url || ''; if (prio) k.prio = prio; } });
     tasksSave(all); renderTodo(); loadMyCards();

@@ -17,7 +17,10 @@ function prioBadges(t) {
     return PRIO_COLOR[p] ? [{ text: p + ' Priority', color: PRIO_COLOR[p], refresh: 10 }] : [];
   }).catch(function () { return []; });
 }
+var PRIO_PING = 'https://callahan-office.calvin-callahan.workers.dev/prio-sort';
+function pingSort() { try { fetch(PRIO_PING, { method: 'POST', mode: 'no-cors', body: '{"ping":1}' }).catch(function () {}); } catch (e) {} }   // tells the office server to sort the lists right now
 function sortAfter(t2) {   // after a priority changes, put that card's list back in priority order
+  pingSort();
   return Promise.resolve().then(function () { return t2.card('idList'); }).then(function (c) { return autoSort(t2, c && c.idList, true); }).catch(function () {});
 }
 function prioPopup(t) {
