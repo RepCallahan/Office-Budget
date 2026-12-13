@@ -945,8 +945,7 @@ var doneListId = '';
 function trelloAuthed(rest) {
   return Promise.resolve(rest.isAuthorized()).then(function (ok) { return ok ? true : Promise.resolve(rest.authorize({ scope: 'read,write', expiration: 'never' })).then(function () { return Promise.resolve(rest.isAuthorized()); }); });
 }
-/* v31: a to-do that has its own Trello card leaves the Assigned list as soon as the card is finished (marked complete on the board, in the Done list, or archived) */
-var DONE_LIST_RX = /^\s*(done|completed?|finished|task done( list)?)\s*$/i;
+/* v31: a to-do that has its own Trello card leaves the Assigned list as soon as the card is finished (marked complete on the board) */
 function dropFinishedCardTasks(ids) {
   var all = tasks(); if (!all.length || !ids.length) return;
   var keep = all.filter(function (k) { return !(k.cardId && ids.indexOf(k.cardId) >= 0); });
@@ -958,7 +957,7 @@ function reconcileCardTasks(raw, names) {
   var gone = [];
   mine.forEach(function (k) {
     var c = byId[k.cardId]; if (!c) return;   // card not found (deleted or not loaded): leave the to-do alone
-    if (c.closed || c.dueComplete || DONE_LIST_RX.test(names[c.idList] || '')) gone.push(k.cardId);
+    if (c.dueComplete) gone.push(k.cardId);   // only a card marked complete on the board
   });
   dropFinishedCardTasks(gone);
 }
