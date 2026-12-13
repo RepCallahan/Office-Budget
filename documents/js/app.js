@@ -961,7 +961,21 @@ function reconcileCardTasks(raw, names) {
   });
   dropFinishedCardTasks(gone);
 }
+/* v32: ticking a card off asks the office server to mark it complete (so staff never see a Trello Allow prompt, and the Administrator's Activity log records who did it).
+   If the server cannot do it, the old way (Trello Allow, then mark it here) still works. */
+function serverCardDone(card) {
+  if (!me || !me.id || typeof OfficeCloud === 'undefined' || !OfficeCloud.getConfig) return Promise.resolve(null);
+  return OfficeCloud.getConfig(t).then(function (cfg) {
+    if (!cfg || !OfficeCloud.isOn(cfg) || !cfg.u || !cfg.s) return null;
+    var url; try { url = new URL('/card-done', cfg.u).href; } catch (e) { return null; }
+    return fetch(url, { method: 'POST', mode: 'cors', credentials: 'omit', cache: 'no-store', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ key: cfg.s, card: card.id, member: me.id }) })
+      .then(function (r) { return r.json(); }).catch(function () { return null; });
+  }).catch(function () { return null; });
+}
 function completeCard(card) {
+  return serverCardDone(card).then(function (r) { return (r && r.ok) ? true : completeCardViaTrello(card); });
+}
+function completeCardViaTrello(card) {
   var rest = (typeof t.getRestApi === 'function') ? t.getRestApi() : null;
   if (!rest) return Promise.reject(new Error('no rest'));
   return trelloAuthed(rest).then(function (ok) {
