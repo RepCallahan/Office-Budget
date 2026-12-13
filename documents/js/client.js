@@ -14,7 +14,7 @@ function loadMemo(t, boardId) {
 var PRIO_COLOR = { High: 'red', Medium: 'orange', Low: 'green' };
 function prioBadges(t) {
   return t.get('card', 'shared', 'prio').then(function (p) {
-    return PRIO_COLOR[p] ? [{ text: p, color: PRIO_COLOR[p], refresh: 10 }] : [];
+    return PRIO_COLOR[p] ? [{ text: p + ' Priority', color: PRIO_COLOR[p], refresh: 10 }] : [];
   }).catch(function () { return []; });
 }
 function prioPopup(t) {
