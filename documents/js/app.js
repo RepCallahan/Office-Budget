@@ -1142,7 +1142,7 @@ function renderTodo() {
     li.appendChild(box);
     var body = el('div', 'todo-body');
     var tt = el('div', 'todo-text', it.title);
-    if (it.prio) tt.appendChild(el('span', 'prio-chip prio-' + it.prio.toLowerCase(), it.prio));
+    if (it.prio) tt.appendChild(el('span', 'prio-chip prio-' + it.prio.toLowerCase(), it.prio + ' Priority'));
     body.appendChild(tt);
     if (it.note) body.appendChild(el('div', 'todo-note', it.note));
     body.appendChild(el('div', 'todo-sub' + (it.overdue ? ' red' : ''), it.sub));
@@ -1182,7 +1182,7 @@ function renderAssigned() {
       var tt = body.firstChild;
       var pc = el('span', 'prio-chip', ''); pc.hidden = true; tt.appendChild(pc);
       Promise.resolve().then(function () { return t.get(k.cardId, 'shared', 'prio'); }).then(function (v) {
-        if (PRIO_RANK[v]) { pc.className = 'prio-chip prio-' + v.toLowerCase(); pc.textContent = v; pc.hidden = false; }
+        if (PRIO_RANK[v]) { pc.className = 'prio-chip prio-' + v.toLowerCase(); pc.textContent = v + ' Priority'; pc.hidden = false; }
         else if (k.prio) { pc.className = 'prio-chip prio-none'; pc.textContent = 'Priority not saved'; pc.hidden = false; }
       }).catch(function () {});
     }
