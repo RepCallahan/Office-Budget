@@ -12,8 +12,14 @@ function loadMemo(t, boardId) {
 }
 /* Our own card priority (replaces the ROKDAI Power-Up): one value per card, saved with the card, shown as a badge */
 var PRIO_COLOR = { High: 'red', Medium: 'orange', Low: 'green' };
+function prioValue(t) {   // a finished card counts as no priority (and its saved value is cleared)
+  return Promise.all([t.get('card', 'shared', 'prio'), t.card('dueComplete')]).then(function (r) {
+    if (r[0] && r[1] && r[1].dueComplete) { try { t.remove('card', 'shared', 'prio').catch(function () {}); } catch (e) {} return ''; }
+    return r[0];
+  });
+}
 function prioBadges(t) {
-  return t.get('card', 'shared', 'prio').then(function (p) {
+  return prioValue(t).then(function (p) {
     return PRIO_COLOR[p] ? [{ text: p + ' Priority', color: PRIO_COLOR[p], refresh: 10 }] : [];
   }).catch(function () { return []; });
 }
@@ -54,7 +60,7 @@ function autoSort(t, onlyListId, force) {
   }).then(function (tk) {
     if (!tk) return 0;
     token = tk;
-    return Promise.all([t.lists('id', 'name'), t.cards('id', 'idList', 'pos', 'closed')]).then(function (r) {
+    return Promise.all([t.lists('id', 'name'), t.cards('id', 'idList', 'pos', 'closed', 'dueComplete')]).then(function (r) {
       var targets = {};
       (r[0] || []).forEach(function (l) { if (l && (!onlyListId || l.id === onlyListId) && SORT_LIST_RX.some(function (rx) { return rx.test(l.name || ''); })) targets[l.id] = 1; });
       var byList = {};
@@ -63,7 +69,7 @@ function autoSort(t, onlyListId, force) {
         var cards = byList[lid].sort(function (a, b) { return a.pos - b.pos; });
         if (cards.length < 2) return null;
         return Promise.all(cards.map(function (c, i) {
-          return Promise.resolve().then(function () { return t.get(c.id, 'shared', 'prio'); }).catch(function () { return ''; }).then(function (v) { return { id: c.id, rank: PRIO_ORDER[v] || 4, i: i }; });
+          return Promise.resolve().then(function () { return t.get(c.id, 'shared', 'prio'); }).catch(function () { return ''; }).then(function (v) { return { id: c.id, rank: (c.dueComplete ? 4 : PRIO_ORDER[v] || 4), i: i }; });
         })).then(function (rows) {
           var want = rows.slice().sort(function (a, b) { return a.rank - b.rank || a.i - b.i; });
           var inOrder = want.every(function (w, i) { return w.id === rows[i].id; });
@@ -85,7 +91,7 @@ TrelloPowerUp.initialize({
       callback: function (t, opts) {
         var cards = (opts && opts.cards) || [];
         return Promise.all(cards.map(function (c, i) {
-          return Promise.resolve().then(function () { return t.get(c.id, 'shared', 'prio'); }).catch(function () { return ''; }).then(function (v) { return { id: c.id, rank: PRIO_ORDER[v] || 4, i: i }; });
+          return Promise.resolve().then(function () { return t.get(c.id, 'shared', 'prio'); }).catch(function () { return ''; }).then(function (v) { return { id: c.id, rank: (c.dueComplete ? 4 : PRIO_ORDER[v] || 4), i: i }; });
         })).then(function (rows) {
           rows.sort(function (a, b) { return a.rank - b.rank || a.i - b.i; });
           return { sortedIds: rows.map(function (r) { return r.id; }) };
@@ -95,7 +101,7 @@ TrelloPowerUp.initialize({
   },
   'card-badges': prioBadges,
   'card-detail-badges': function (t) {
-    return t.get('card', 'shared', 'prio').then(function (p) {
+    return prioValue(t).then(function (p) {
       return [{ text: PRIO_COLOR[p] ? p + ' Priority' : 'Priority: None', color: PRIO_COLOR[p] || null, callback: prioPopup }];   // every card gets it; click it to change (default None)
     }).catch(function () { return []; });
   },
