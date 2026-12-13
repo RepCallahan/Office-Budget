@@ -945,6 +945,23 @@ var doneListId = '';
 function trelloAuthed(rest) {
   return Promise.resolve(rest.isAuthorized()).then(function (ok) { return ok ? true : Promise.resolve(rest.authorize({ scope: 'read,write', expiration: 'never' })).then(function () { return Promise.resolve(rest.isAuthorized()); }); });
 }
+/* v31: a to-do that has its own Trello card leaves the Assigned list as soon as the card is finished (marked complete on the board, in the Done list, or archived) */
+var DONE_LIST_RX = /^\s*(done|completed?|finished|task done( list)?)\s*$/i;
+function dropFinishedCardTasks(ids) {
+  var all = tasks(); if (!all.length || !ids.length) return;
+  var keep = all.filter(function (k) { return !(k.cardId && ids.indexOf(k.cardId) >= 0); });
+  if (keep.length !== all.length) { tasksSave(keep); renderTodo(); }
+}
+function reconcileCardTasks(raw, names) {
+  var mine = tasks().filter(function (k) { return k.cardId; }); if (!mine.length || !raw.length) return;   // an empty answer from Trello never removes anything
+  var byId = {}; raw.forEach(function (c) { if (c && c.id) byId[c.id] = c; });
+  var gone = [];
+  mine.forEach(function (k) {
+    var c = byId[k.cardId]; if (!c) return;   // card not found (deleted or not loaded): leave the to-do alone
+    if (c.closed || c.dueComplete || DONE_LIST_RX.test(names[c.idList] || '')) gone.push(k.cardId);
+  });
+  dropFinishedCardTasks(gone);
+}
 function completeCard(card) {
   var rest = (typeof t.getRestApi === 'function') ? t.getRestApi() : null;
   if (!rest) return Promise.reject(new Error('no rest'));
@@ -1012,6 +1029,7 @@ function loadMyCards() {
   var lists = Promise.resolve().then(function () { return typeof t.lists === "function" ? t.lists("id", "name") : []; }).catch(function () { return []; });
   return Promise.all([cards, lists]).then(function (r) {
     var names = {}; (Array.isArray(r[1]) ? r[1] : []).forEach(function (l) { if (l && l.id) names[l.id] = l.name; });
+    reconcileCardTasks(Array.isArray(r[0]) ? r[0] : [], names);
     var skip = (state && state.cardIds) || [];
     doneListId = '';
     (Array.isArray(r[1]) ? r[1] : []).forEach(function (l) { if (l && l.id && /^\s*(done|completed?|finished)\s*$/i.test(l.name || '') && !doneListId) doneListId = l.id; });
@@ -1097,6 +1115,7 @@ function renderTodo() {
         cb2.disabled = true;
         completeCard(it.card).then(function () {
           myCards = myCards.filter(function (x) { return x.id !== it.card.id; });
+          dropFinishedCardTasks([it.card.id]);
           renderTodo(); toast('Done. Marked complete on the board.');
         }).catch(function (e) {
           cb2.checked = false; cb2.disabled = false;
