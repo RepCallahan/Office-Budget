@@ -911,7 +911,7 @@ function availability(day) {
   var now = new Date(), isToday = day === todayStr(), nowM = now.getHours() * 60 + now.getMinutes();
   return st.staff.map(function (e) {
     var h = holAt(day);
-    if (!worksOn(e.id, day)) return { e: e, cls: 'out', txt: isWE(day) ? 'Weekend' : 'Not scheduled', sub: isWE(day) ? '' : 'Works ' + schedDaysLabel(e.id) };
+    if (isWE(day) || !worksOn(e.id, day)) return { e: e, cls: 'out', txt: isWE(day) ? 'Weekend' : 'Not scheduled', sub: isWE(day) ? '' : 'Works ' + schedDaysLabel(e.id) };
     if (h && h.closed && !schedAlways(e.id)) return { e: e, cls: 'out', txt: h.name };   // v33: always available is not off on closed days
     if (ddStaffOn(day).some(function (p) { return p.id === e.id; })) return { e: e, cls: 'out', txt: 'Out: District Day', sub: 'Along on the District Day' };   // v37: checked in the planner (display only)
     var rs = st.requests.filter(function (r) { return r.emp === e.id && r.status === 'approved' && r.start <= day && r.end >= day; });
