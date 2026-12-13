@@ -981,10 +981,23 @@ function trelloApi(token, method, path, body) {
   return fetch(url, init).then(function (r) { if (!r.ok) throw new Error('Trello ' + r.status); return r.json(); });
 }
 function taskDueIso(d) { var p = String(d || '').split('-'); if (p.length !== 3) return ''; var x = new Date(+p[0], +p[1] - 1, +p[2], 17, 0, 0, 0); return isNaN(x.getTime()) ? '' : x.toISOString(); }
+function savePriority(cardId, prio) {
+  var tries = 0, why = '';
+  function wait(ms) { return new Promise(function (res) { setTimeout(res, ms); }); }
+  function attempt() {
+    tries++;
+    return Promise.resolve().then(function () { return t.set(cardId, 'shared', 'prio', prio); })
+      .then(function () { return t.get(cardId, 'shared', 'prio'); })
+      .then(function (v) { if (v === prio) return { ok: true, why: '' }; why = 'Trello did not confirm it'; return again(); })
+      .catch(function (e) { why = String((e && (e.message || e.name)) || e || 'error').slice(0, 80); return again(); });
+  }
+  function again() { return tries >= 5 ? { ok: false, why: why } : wait(1800).then(attempt); }
+  return attempt();
+}
 function createTaskCard(task, prio) {
   var rest = (typeof t.getRestApi === 'function') ? t.getRestApi() : null;
   if (!rest) return;
-  var token, boardId, cardId = '', prioOk = true;
+  var token, boardId, cardId = '', prioOk = true, prioWhy = '';
   return trelloAuthed(rest).then(function (ok) {
     if (!ok) throw new Error('not allowed');
     return Promise.resolve(rest.getToken());
@@ -1010,12 +1023,12 @@ function createTaskCard(task, prio) {
     cardId = c.id;
     var steps = [];
     if (tkUrl(task.url)) steps.push(trelloApi(token, 'POST', 'cards/' + encodeURIComponent(cardId) + '/attachments', { url: tkUrl(task.url), name: task.title }).catch(function () {}));
-    if (prio) steps.push(Promise.resolve().then(function () { return t.set(cardId, 'shared', 'prio', prio); }).then(function () { return t.get(cardId, 'shared', 'prio'); }).then(function (v) { prioOk = (v === prio); }).catch(function () { prioOk = false; }));   // our own priority (shows as a badge on the card); read back to be sure it saved
+    if (prio) steps.push(savePriority(cardId, prio).then(function (r) { prioOk = r.ok; prioWhy = r.why; }));   // our own priority (shows as a badge on the card); retried because Trello can take a few seconds to know a card made through its back door
     return Promise.all(steps).then(function () { return c; });
   }).then(function (c) {
     var all = tasks(); all.forEach(function (k) { if (k.id === task.id) { k.cardId = c.id; k.cardUrl = c.shortUrl || c.url || ''; if (prio) k.prio = prio; } });
     tasksSave(all); renderTodo(); loadMyCards();
-    toast(prio && !prioOk ? 'Trello card made, but the priority could not be saved on it. Use the Priority button inside the card.' : 'Trello card made');
+    toast(prio && !prioOk ? 'Trello card made, but the priority could not be saved on it' + (prioWhy ? ' (' + prioWhy + ')' : '') + '. Use the Priority button inside the card.' : 'Trello card made');
   }).catch(function (e) {
     toast('To-do saved, but the Trello card could not be made (' + String(e && e.message || 'error') + ').');
   });
