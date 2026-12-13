@@ -968,7 +968,7 @@ function taskDueIso(d) { var p = String(d || '').split('-'); if (p.length !== 3)
 function createTaskCard(task, prio) {
   var rest = (typeof t.getRestApi === 'function') ? t.getRestApi() : null;
   if (!rest) return;
-  var token, boardId, cardId = '';
+  var token, boardId, cardId = '', prioOk = true;
   return trelloAuthed(rest).then(function (ok) {
     if (!ok) throw new Error('not allowed');
     return Promise.resolve(rest.getToken());
@@ -994,12 +994,12 @@ function createTaskCard(task, prio) {
     cardId = c.id;
     var steps = [];
     if (tkUrl(task.url)) steps.push(trelloApi(token, 'POST', 'cards/' + encodeURIComponent(cardId) + '/attachments', { url: tkUrl(task.url), name: task.title }).catch(function () {}));
-    if (prio) steps.push(Promise.resolve(t.set(cardId, 'shared', 'prio', prio)).catch(function () {}));   // our own priority (shows as a badge on the card)
+    if (prio) steps.push(Promise.resolve().then(function () { return t.set(cardId, 'shared', 'prio', prio); }).then(function () { return t.get(cardId, 'shared', 'prio'); }).then(function (v) { prioOk = (v === prio); }).catch(function () { prioOk = false; }));   // our own priority (shows as a badge on the card); read back to be sure it saved
     return Promise.all(steps).then(function () { return c; });
   }).then(function (c) {
-    var all = tasks(); all.forEach(function (k) { if (k.id === task.id) { k.cardId = c.id; k.cardUrl = c.shortUrl || c.url || ''; } });
+    var all = tasks(); all.forEach(function (k) { if (k.id === task.id) { k.cardId = c.id; k.cardUrl = c.shortUrl || c.url || ''; if (prio) k.prio = prio; } });
     tasksSave(all); renderTodo(); loadMyCards();
-    toast('Trello card made');
+    toast(prio && !prioOk ? 'Trello card made, but the priority could not be saved on it. Use the Priority button inside the card.' : 'Trello card made');
   }).catch(function (e) {
     toast('To-do saved, but the Trello card could not be made (' + String(e && e.message || 'error') + ').');
   });
@@ -1147,10 +1147,21 @@ function renderAssigned() {
     var body = el('div', 'todo-body');
     body.appendChild(el('div', 'todo-text', k.title));
     var n = (k.assignees || []).length, d = (k.assignees || []).filter(function (id) { return k.done && k.done[id]; }).length;
-    body.appendChild(el('div', 'todo-sub', d + ' of ' + n + ' done' + (k.due ? ' · Due ' + fmtDue(k.due) : '')));
+    if (k.cardId) {   // has its own Trello card: progress is followed on the board, so no done / pending status here
+      var tt = body.firstChild;
+      var pc = el('span', 'prio-chip', ''); pc.hidden = true; tt.appendChild(pc);
+      Promise.resolve().then(function () { return t.get(k.cardId, 'shared', 'prio'); }).then(function (v) {
+        if (PRIO_RANK[v]) { pc.className = 'prio-chip prio-' + v.toLowerCase(); pc.textContent = v; pc.hidden = false; }
+        else if (k.prio) { pc.className = 'prio-chip prio-none'; pc.textContent = 'Priority not saved'; pc.hidden = false; }
+      }).catch(function () {});
+    }
+    body.appendChild(el('div', 'todo-sub', (k.cardId ? 'On the Trello board' : d + ' of ' + n + ' done') + (k.due ? ' · Due ' + fmtDue(k.due) : '')));
     var ppl = el('div', 'todo-people');
     (k.assignees || []).forEach(function (id) {
       var ok = !!(k.done && k.done[id]);
+      if (k.cardId) {
+        var pchip = el('span', 'todo-person'); pchip.appendChild(avatarEl(memberById(id), 'todo-av')); pchip.appendChild(el('span', null, memberById(id).name)); ppl.appendChild(pchip); return;
+      }
       var chip = el('span', 'todo-person' + (ok ? ' ok' : ''));
       chip.appendChild(avatarEl(memberById(id), 'todo-av'));
       chip.appendChild(el('span', null, memberById(id).name + (ok ? ' ✓' : ' · pending')));
@@ -1160,6 +1171,7 @@ function renderAssigned() {
     body.appendChild(ppl);
     li.appendChild(body);
     var acts = el('span', 'todo-acts');
+    if (k.cardId) acts.appendChild(textAct('Open card', '', function () { try { if (typeof t.showCard === 'function') { t.showCard(k.cardId); return; } } catch (e) {} if (k.cardUrl) window.open(k.cardUrl, '_blank', 'noopener'); }));
     acts.appendChild(textAct('Edit', '', function () { openTaskForm(k.id); }));
     acts.appendChild(textAct('Delete', 'del', function () { tasksSave(tasks().filter(function (x) { return x.id !== k.id; })); renderTodo(); toast('To-do deleted'); }));
     li.appendChild(acts);
