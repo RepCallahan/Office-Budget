@@ -90,6 +90,49 @@
     } catch (e) { }
   }
 
+  /* Heads-up banner. When the office has scheduled an update, the office server tells every app (in its answer to the
+     check-in) when it will happen. A small bar at the top says so. It stays until the update starts and moves the page down so it covers nothing. */
+  var notePad = null;   // the page's own top padding before the strip pushed it down
+  function noteFit() {
+    var n = document.getElementById("upd-note"), b = document.body;
+    if (!n || !b) return;
+    if (notePad === null) { try { notePad = { pad: b.style.paddingTop, box: b.style.boxSizing, base: parseFloat(root.getComputedStyle(b).paddingTop) || 0 }; } catch (e) { notePad = { pad: "", box: "", base: 0 }; } }
+    b.style.boxSizing = "border-box";
+    b.style.paddingTop = (notePad.base + n.offsetHeight) + "px";
+  }
+  function noteHide() {
+    var n = document.getElementById("upd-note"); if (n && n.parentNode) n.parentNode.removeChild(n);
+    if (notePad !== null && document.body) { document.body.style.paddingTop = notePad.pad; document.body.style.boxSizing = notePad.box; notePad = null; }
+  }
+  function noteShow(u) {
+    if (shown) { noteHide(); return; }
+    var txt = (u.name ? u.name + " · " : "") + "Update " + u.day + ", " + u.from + " to " + u.to + ". The app will be locked to protect your data.";
+    var n = document.getElementById("upd-note");
+    if (n) { if (n.getAttribute("data-k") === String(u.key) + txt) return; noteHide(); }
+    n = document.createElement("div");
+    n.id = "upd-note"; n.setAttribute("role", "status"); n.setAttribute("data-k", String(u.key) + txt);
+    n.style.cssText = "position:fixed;left:0;right:0;top:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;text-align:center;background:#1b365d;color:#fff;border-bottom:1px solid #c9a24b;pointer-events:none;padding:max(4px,env(safe-area-inset-top)) 12px 4px;font:12px/1.3 -apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,sans-serif;box-shadow:0 2px 8px rgba(0,0,0,.25)";
+    var t = document.createElement("div"); t.style.cssText = "min-width:0"; t.textContent = txt;
+    n.appendChild(t);
+    (document.body || document.documentElement).appendChild(n);
+    noteFit();
+  }
+  root.addEventListener("resize", function () { if (document.getElementById("upd-note")) noteFit(); });
+  function noteCheck() {
+    if (shown) { noteHide(); return; }
+    try {
+      realFetch.call(root, "https://" + HOST + "/", { method: "POST", cache: "no-store", credentials: "omit", body: JSON.stringify({ app: "hub", a: "ping" }) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { if (j && j.upd && j.upd.day) noteShow(j.upd); else noteHide(); })
+        .catch(function () { });
+    } catch (e) { }
+  }
+  if (!/bulletin-popup/.test(String(root.location && root.location.pathname || ""))) {
+    setTimeout(noteCheck, 2500);
+    setInterval(noteCheck, 300000);
+    root.addEventListener("pageshow", function () { setTimeout(noteCheck, 500); });
+  }
+
   root.fetch = function (input) {
     var p = realFetch.apply(this, arguments);
     var url = '';

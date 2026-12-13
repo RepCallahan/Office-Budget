@@ -539,14 +539,8 @@
   }
 
   function applyTheme(t) {
-    var ctx = typeof t.getContext === 'function' ? t.getContext() : null;
-    var set = function (th) {
-      if (typeof document !== 'undefined' && document.body) {
-        document.body.setAttribute('data-theme', th === 'dark' ? 'dark' : 'light');
-      }
-    };
-    set((ctx && ctx.theme) || 'light');
-    if (typeof t.subscribeToThemeChanges === 'function') t.subscribeToThemeChanges(set);
+    // Always the light look, same as the other office apps (it used to follow Trello's dark mode and the device setting)
+    if (typeof document !== 'undefined' && document.body) document.body.setAttribute('data-theme', 'light');
   }
 
 
