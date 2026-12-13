@@ -529,3 +529,4 @@ table.v5-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .prio-high { color: #b3261e; background: #fdecea; border-color: #f3c3bf; }
 .prio-medium { color: #8a5300; background: #fff3e0; border-color: #f2d3a0; }
 .prio-low { color: #1e6b3a; background: #e8f5ec; border-color: #bfe0ca; }
+.prio-none { color: #6b7280; background: #f3f4f6; border-color: #d9dce1; }
