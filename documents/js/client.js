@@ -30,7 +30,7 @@ TrelloPowerUp.initialize({
   'card-badges': prioBadges,
   'card-detail-badges': function (t) {
     return t.get('card', 'shared', 'prio').then(function (p) {
-      return [{ text: PRIO_COLOR[p] ? p + ' Priority' : 'Priority not set', color: PRIO_COLOR[p] || null, callback: prioPopup }];
+      return PRIO_COLOR[p] ? [{ text: p + ' Priority', color: PRIO_COLOR[p], callback: prioPopup }] : [];   // nothing shows when no priority is set (the Priority button still sets one)
     }).catch(function () { return []; });
   },
   'card-buttons': function () {
