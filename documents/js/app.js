@@ -1036,6 +1036,11 @@ function createTaskCard(task, prio) {
   }).then(function (c) {
     cardId = c.id;
     var steps = [];
+    var have = (c.idMembers || []).slice();   // Trello sometimes keeps only some of a list of people sent with a new card, so add anyone it missed one by one
+    (task.assignees || []).forEach(function (mid) {
+      if (have.indexOf(mid) >= 0) return;
+      steps.push(trelloApi(token, 'POST', 'cards/' + encodeURIComponent(cardId) + '/idMembers', { value: mid }).catch(function () { return trelloApi(token, 'POST', 'cards/' + encodeURIComponent(cardId) + '/idMembers', { value: mid }).catch(function () {}); }));
+    });
     if (tkUrl(task.url)) steps.push(trelloApi(token, 'POST', 'cards/' + encodeURIComponent(cardId) + '/attachments', { url: tkUrl(task.url), name: task.title }).catch(function () {}));
     if (prio) steps.push(savePriority(cardId, prio).then(function (r) { prioOk = r.ok; prioWhy = r.why; }));   // our own priority (shows as a badge on the card); retried because Trello can take a few seconds to know a card made through its back door
     return Promise.all(steps).then(function () { try { fetch('https://callahan-office.calvin-callahan.workers.dev/prio-sort', { method: 'POST', mode: 'no-cors', body: '{"ping":1}' }).catch(function () {}); } catch (e) {} return c; });   // the office server sorts the lists right away
