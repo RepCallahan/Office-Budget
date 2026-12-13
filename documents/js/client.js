@@ -23,10 +23,26 @@ function prioPopup(t) {
       return { text: (cur === v ? '✓ ' : '') + v, callback: function (t2) { return t2.set('card', 'shared', 'prio', v).then(function () { return t2.closePopup(); }); } };
     });
     items.push({ text: 'None', callback: function (t2) { return t2.remove('card', 'shared', 'prio').then(function () { return t2.closePopup(); }); } });
-    return t.popup({ title: 'Priority', items: items });
+    return t.popup({ title: 'Office Priority', items: items });
   });
 }
+var PRIO_ORDER = { High: 1, Medium: 2, Low: 3 };
 TrelloPowerUp.initialize({
+  /* list menu: "Sort by priority" puts High first, then Medium, Low, then cards with no priority (cards keep their order within each group) */
+  'list-sorters': function () {
+    return [{
+      text: 'Priority (High to Low)',
+      callback: function (t, opts) {
+        var cards = (opts && opts.cards) || [];
+        return Promise.all(cards.map(function (c, i) {
+          return Promise.resolve().then(function () { return t.get(c.id, 'shared', 'prio'); }).catch(function () { return ''; }).then(function (v) { return { id: c.id, rank: PRIO_ORDER[v] || 4, i: i }; });
+        })).then(function (rows) {
+          rows.sort(function (a, b) { return a.rank - b.rank || a.i - b.i; });
+          return { sortedIds: rows.map(function (r) { return r.id; }) };
+        });
+      }
+    }];
+  },
   'card-badges': prioBadges,
   'card-detail-badges': function (t) {
     return t.get('card', 'shared', 'prio').then(function (p) {
@@ -34,7 +50,7 @@ TrelloPowerUp.initialize({
     }).catch(function () { return []; });
   },
   'card-buttons': function () {
-    return [{ icon: Docs.iconUrl(), text: 'Priority', callback: prioPopup }];
+    return [{ icon: Docs.iconUrl(), text: 'Office Priority', callback: prioPopup }];
   },
   'board-buttons': function (t) {
     var fallback = [{
