@@ -939,7 +939,7 @@ function fmtDue(due) {
   return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
 function isOverdue(due) { if (!due) return false; var t = new Date(); var ts = t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2) + '-' + ('0' + t.getDate()).slice(-2); return due < ts; }
-/* v29: Trello cards assigned to the signed-in person show in their to-do list (read-only; they leave the list when completed or archived in Trello) */
+/* v29: Trello cards assigned to the signed-in person show in their to-do list (read-only; they leave the list when completed, archived or deleted in Trello) */
 var myCards = [];
 var doneListId = '';
 function trelloAuthed(rest) {
@@ -956,8 +956,8 @@ function reconcileCardTasks(raw, names) {
   var byId = {}; raw.forEach(function (c) { if (c && c.id) byId[c.id] = c; });
   var gone = [];
   mine.forEach(function (k) {
-    var c = byId[k.cardId]; if (!c) return;   // card not found (deleted or not loaded): leave the to-do alone
-    if (c.dueComplete) gone.push(k.cardId);   // only a card marked complete on the board
+    var c = byId[k.cardId];
+    if (!c || c.closed || c.dueComplete) gone.push(k.cardId);   // finished, archived or deleted on the board (completed cards get archived, so they no longer appear); an empty answer from Trello is ignored above
   });
   dropFinishedCardTasks(gone);
 }
