@@ -51,7 +51,7 @@
   }
   /* v20261214a: when the office server cannot be reached, note exactly what the browser said, show a short detail
      on the error message, and tell the office server (Activity log: "Connection problem") as soon as a message gets through. */
-  var NET_VER = '20261214b', NET_LS = 'officeNetProblem', netBusy = false;
+  var NET_VER = '20261214c', NET_LS = 'officeNetProblem', netBusy = false;
   function netBrowser() {
     var u = (root.navigator && root.navigator.userAgent) || '', b = /Edg\//.test(u) ? 'Edge' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : /Firefox\//.test(u) ? 'Firefox' : 'browser';
     return b + (/Windows/.test(u) ? '/Win' : /Mac OS/.test(u) ? '/Mac' : /iPhone|iPad/.test(u) ? '/iOS' : /Android/.test(u) ? '/Android' : '');
@@ -59,7 +59,11 @@
   function netNote(e, t0, app) {
     var n = { app: String(app || 'app'), err: String((e && (e.name || 'Error')) || 'Error') + ': ' + String((e && e.message) || '').slice(0, 40),
       online: (root.navigator && root.navigator.onLine === false) ? 'no' : 'yes', ms: Math.round(nowMs() - t0), ua: netBrowser(), ver: NET_VER, probe: '' };
-    try { if (root.console) root.console.warn('Office storage not reachable', n); } catch (x) {}
+    if (root.OfficeProblems && root.OfficeProblems.diagnose) {   // v20261214c: full check of which parts of the connection work, reported quietly
+      n.probe = 'see report';
+      root.OfficeProblems.diagnose().then(function (d) { root.OfficeProblems.report('network', 'Could not reach the office server (' + n.app + ')', { err: n.err, ms: n.ms, diag: d }); });
+      return n;
+    }
     netProbe(n).then(function () { netStore(n); netSend(); });
     return n;
   }
@@ -134,8 +138,11 @@
     return out; // 48 chars, 288 random bits
   }
 
+  function cr(t) { try { if (root.OfficeProblems) root.OfficeProblems.crumb(t); } catch (e) {} }
   function request(url, payload, opts) {
     opts = opts || {};
+    var lab = String(payload && payload.a || '') + (payload && payload.op ? '.' + payload.op : '');
+    cr('call ' + lab);
     var fetchImpl = opts.fetch || (typeof root.fetch === 'function' ? root.fetch.bind(root) : null);
     if (!fetchImpl) return Promise.reject(makeErr('NETWORK'));
     var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -158,6 +165,7 @@
     }).then(function (res) {
       return res.text();
     }, function (e) {
+      cr(lab + ' FAILED to connect');
       throw makeErr('NETWORK', { net: netNote(e, t0, payload && payload.app) });
     }).then(function (txt) {
       if (timer) clearTimeout(timer);
@@ -167,6 +175,7 @@
       if (!data.ok) { if (String(data.code) !== 'CONFLICT') probReport(String(data.code || 'ERROR'), payload, ''); throw makeErr(String(data.code || 'ERROR'), { rev: data.rev }); }
       if (isReadPayload(payload, 'data')) noteRefresh(t0);
       netSend();   // a note saved while the server was out of reach goes now
+      cr(lab + ' ok ' + Math.round(nowMs() - t0) + 'ms');
       return data;
     }, function (err) {
       if (timer) clearTimeout(timer);
