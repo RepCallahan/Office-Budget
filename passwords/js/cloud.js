@@ -67,7 +67,7 @@
   }
   /* v20261214a: when the office server cannot be reached, note exactly what the browser said, show a short detail
      on the error message, and tell the office server (Activity log: "Connection problem") as soon as a message gets through. */
-  var NET_VER = '20261214d', NET_LS = 'officeNetProblem', netBusy = false;
+  var NET_VER = '20261214e', NET_LS = 'officeNetProblem', netBusy = false;
   function netBrowser() {
     var u = (root.navigator && root.navigator.userAgent) || '', b = /Edg\//.test(u) ? 'Edge' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : /Firefox\//.test(u) ? 'Firefox' : 'browser';
     return b + (/Windows/.test(u) ? '/Win' : /Mac OS/.test(u) ? '/Mac' : /iPhone|iPad/.test(u) ? '/iOS' : /Android/.test(u) ? '/Android' : '');
@@ -323,9 +323,42 @@
     });
   }
 
+  // v20261214e: "Fix and reload" button next to the connection error. A web page cannot clear the browser's saved copies itself, so the button
+  // downloads this page's own files fresh, forgets the saved address choice, tells the Administrator it was used, and reloads.
+  var fixShown = false;
+  function fixBar() {
+    try {
+      var d = root.document;
+      if (fixShown || !d || !d.body) return;
+      fixShown = true;
+      var bar = d.createElement('div');
+      bar.setAttribute('role', 'alert');
+      bar.style.cssText = 'position:fixed;left:12px;right:12px;bottom:12px;z-index:2147483000;background:#fff;border:1px solid #d1d5db;border-radius:12px;padding:10px 12px;display:flex;gap:12px;align-items:center;justify-content:space-between;font:14px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:#1b365d';
+      var txt = d.createElement('span');
+      txt.textContent = 'Still not working?';
+      var btn = d.createElement('button');
+      btn.type = 'button';
+      btn.textContent = 'Fix and reload';
+      btn.style.cssText = 'background:#1b365d;color:#fff;border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer';
+      btn.onclick = function () {
+        btn.disabled = true; btn.textContent = 'Fixing…';
+        try { if (root.OfficeProblems) { root.OfficeProblems.report('fixbutton', 'Fix and reload was pressed', {}); if (root.OfficeProblems.flush) root.OfficeProblems.flush(); } } catch (e) {}
+        var urls = [String(root.location.href).split('#')[0]];
+        try { [].forEach.call(d.querySelectorAll('script[src],link[rel=stylesheet][href]'), function (n) { var u = n.src || n.href; if (u && u.indexOf(root.location.origin) === 0) urls.push(u); }); } catch (e) {}
+        var jobs = urls.map(function (u) { try { return root.fetch(u, { cache: 'reload', credentials: 'omit' }).catch(function () {}); } catch (e) { return root.Promise.resolve(); } });
+        var done = false;
+        function go() { if (done) return; done = true; try { root.localStorage.removeItem(HOST_LS); } catch (e) {} try { root.location.reload(); } catch (e) {} }
+        root.Promise.all(jobs).then(function () { root.setTimeout(go, 700); }, function () { root.setTimeout(go, 700); });
+        root.setTimeout(go, 8000);
+      };
+      bar.appendChild(txt); bar.appendChild(btn); d.body.appendChild(bar);
+    } catch (e) {}
+  }
+
   function errorMessage(err, appName) {
     var code = err && err.code;
     appName = appName || 'this app';
+    if (code === 'NETWORK') { try { root.setTimeout(fixBar, 0); } catch (e) {} }
     if (code === 'NETWORK') return 'Could not reach office storage. Check the internet connection and reopen ' + appName + '. Nothing was lost.';   // the detail goes quietly to the Administrator (netNote), not on screen
     if (code === 'NOT_UPDATED') return 'Office storage did not answer as expected. Reopen ' + appName + ' in a minute. Nothing was lost.';
     if (code === 'BAD_SECRET') return 'Office storage did not accept this board’s key. Nothing was lost.';
@@ -357,7 +390,7 @@
     rememberUrl: rememberUrl, rememberedUrl: rememberedUrl,
     urlFor: urlFor, fetchFor: fetchFor, route: route, noteRoute: noteRoute,
     bpUrlFor: bpUrlFor, bpRoute: bpRoute, noteBpRoute: noteBpRoute, bpWebhookUrl: bpWebhookUrl,
-    CF_URL: CF_URL, VERSION: '20261214d', lastRefresh: null, refreshText: refreshText, showInfo: showInfo, clockText: clockText
+    CF_URL: CF_URL, VERSION: '20261214e', lastRefresh: null, refreshText: refreshText, showInfo: showInfo, clockText: clockText
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.OfficeCloud;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
