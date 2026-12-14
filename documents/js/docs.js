@@ -34,7 +34,7 @@
   var LIMIT = 4096;          // Trello's per-scope cap
   var CAP = 3900;            // what we allow ourselves (leaves headroom for Trello's wrapper)
   var WARN_RATIO = 0.8;
-  var ASSET_VERSION = '20261214a';   // 20261212d Office storage wording (was 20261212c) // v42 CallahanOffice (was 20261212b)
+  var ASSET_VERSION = '20261214b';   // 20261212d Office storage wording (was 20261212c) // v42 CallahanOffice (was 20261212b)
   var MAX = { title: 80, url: 300, desc: 140, name: 60, message: 400 };
   var MAX_FULL_ANNOUNCEMENTS = 12; // newest + all still-active keep a full message body
   var TRIMMED_MESSAGE = 80;        // older ended announcements are shortened to this
@@ -398,7 +398,9 @@
       return Promise.resolve().then(function () { return t.member.apply(t, fields); })
         .then(function (m) {
           if (!m || !m.id) return null;
-          return memberInfo(m);
+          var inf = memberInfo(m);
+          try { window.__officeWho = String(inf.name || inf.fullName || ''); window.__officeApp = 'Office Hub'; } catch (e) {}
+          return inf;
         });
     }
     // t.member allowed fields are only id, fullName, username, avatar, initials.

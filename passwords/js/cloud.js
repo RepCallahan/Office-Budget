@@ -51,7 +51,7 @@
   }
   /* v20261214a: when the office server cannot be reached, note exactly what the browser said, show a short detail
      on the error message, and tell the office server (Activity log: "Connection problem") as soon as a message gets through. */
-  var NET_VER = '20261214a', NET_LS = 'officeNetProblem', netBusy = false;
+  var NET_VER = '20261214b', NET_LS = 'officeNetProblem', netBusy = false;
   function netBrowser() {
     var u = (root.navigator && root.navigator.userAgent) || '', b = /Edg\//.test(u) ? 'Edge' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : /Firefox\//.test(u) ? 'Firefox' : 'browser';
     return b + (/Windows/.test(u) ? '/Win' : /Mac OS/.test(u) ? '/Mac' : /iPhone|iPad/.test(u) ? '/iOS' : /Android/.test(u) ? '/Android' : '');
@@ -78,6 +78,9 @@
         try { var im = new root.Image(); im.onload = im.onerror = done; im.src = CF_URL + '/net-log?d=' + encodeURIComponent(raw); setTimeout(fail, 8000); } catch (x) { fail(); }
       });
     } catch (x) { fail(); }
+  }
+  function probReport(code, payload, note) {   // the server answered, but with a problem: tell the Administrator quietly
+    try { if (root.OfficeProblems) root.OfficeProblems.report('storage', 'Server answer ' + code + (note ? ' (' + note + ')' : '') + ' for ' + String(payload && (payload.a || '') + (payload && payload.op ? '.' + payload.op : '')), { code: code }); } catch (e) {}
   }
   function netDetail(n) { return n ? ' (' + n.err + '; online ' + n.online + '; waited ' + (n.ms / 1000).toFixed(1) + 's; ' + n.ua + '; v' + n.ver + ')' : ''; }
   function noteRefresh(t0) {
@@ -159,9 +162,9 @@
     }).then(function (txt) {
       if (timer) clearTimeout(timer);
       var data;
-      try { data = JSON.parse(txt); } catch (e) { throw makeErr('NOT_UPDATED'); }
-      if (!data || typeof data !== 'object') throw makeErr('NOT_UPDATED');
-      if (!data.ok) throw makeErr(String(data.code || 'ERROR'), { rev: data.rev });
+      try { data = JSON.parse(txt); } catch (e) { probReport('NOT_UPDATED', payload, String(txt).slice(0, 60)); throw makeErr('NOT_UPDATED'); }
+      if (!data || typeof data !== 'object') { probReport('NOT_UPDATED', payload, 'not an object'); throw makeErr('NOT_UPDATED'); }
+      if (!data.ok) { if (String(data.code) !== 'CONFLICT') probReport(String(data.code || 'ERROR'), payload, ''); throw makeErr(String(data.code || 'ERROR'), { rev: data.rev }); }
       if (isReadPayload(payload, 'data')) noteRefresh(t0);
       netSend();   // a note saved while the server was out of reach goes now
       return data;
@@ -298,7 +301,7 @@
   function errorMessage(err, appName) {
     var code = err && err.code;
     appName = appName || 'this app';
-    if (code === 'NETWORK') return 'Could not reach office storage. Check the internet connection and reopen ' + appName + '. Nothing was lost.' + netDetail(err.net);
+    if (code === 'NETWORK') return 'Could not reach office storage. Check the internet connection and reopen ' + appName + '. Nothing was lost.';   // the detail goes quietly to the Administrator (netNote), not on screen
     if (code === 'NOT_UPDATED') return 'Office storage did not answer as expected. Reopen ' + appName + ' in a minute. Nothing was lost.';
     if (code === 'BAD_SECRET') return 'Office storage did not accept this board’s key. Nothing was lost.';
     if (code === 'CONFIG_SAVE') return 'Trello would not save the office storage setting on this board. Reopen ' + appName + ' and try again. Nothing was lost.';
