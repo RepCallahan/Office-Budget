@@ -67,7 +67,7 @@
   }
   /* v20261214a: when the office server cannot be reached, note exactly what the browser said, show a short detail
      on the error message, and tell the office server (Activity log: "Connection problem") as soon as a message gets through. */
-  var NET_VER = '20261214e', NET_LS = 'officeNetProblem', netBusy = false;
+  var NET_VER = '20261214f', NET_LS = 'officeNetProblem', netBusy = false;
   function netBrowser() {
     var u = (root.navigator && root.navigator.userAgent) || '', b = /Edg\//.test(u) ? 'Edge' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : /Firefox\//.test(u) ? 'Firefox' : 'browser';
     return b + (/Windows/.test(u) ? '/Win' : /Mac OS/.test(u) ? '/Mac' : /iPhone|iPad/.test(u) ? '/iOS' : /Android/.test(u) ? '/Android' : '');
@@ -182,6 +182,7 @@
       return res.text();
     }, function (e) {
       cr(lab + ' FAILED to connect');
+      if (isReadPayload(payload, 'data') || isReadPayload(payload)) { try { root.setTimeout(errScreen, 0); } catch (x) {} }
       throw makeErr('NETWORK', { net: netNote(e, t0, payload && payload.app) });
     }).then(function (txt) {
       if (timer) clearTimeout(timer);
@@ -189,6 +190,7 @@
       try { data = JSON.parse(txt); } catch (e) { probReport('NOT_UPDATED', payload, String(txt).slice(0, 60)); throw makeErr('NOT_UPDATED'); }
       if (!data || typeof data !== 'object') { probReport('NOT_UPDATED', payload, 'not an object'); throw makeErr('NOT_UPDATED'); }
       if (!data.ok) { if (String(data.code) !== 'CONFLICT') probReport(String(data.code || 'ERROR'), payload, ''); throw makeErr(String(data.code || 'ERROR'), { rev: data.rev }); }
+      errScreenOff();
       if (isReadPayload(payload, 'data')) noteRefresh(t0);
       netSend();   // a note saved while the server was out of reach goes now
       cr(lab + ' ok ' + Math.round(nowMs() - t0) + 'ms');
@@ -325,6 +327,47 @@
 
   // v20261214e: "Fix and reload" button next to the connection error. A web page cannot clear the browser's saved copies itself, so the button
   // downloads this page's own files fresh, forgets the saved address choice, tells the Administrator it was used, and reloads.
+  function fixGo(btn) {
+    var d = root.document;
+    btn.disabled = true; btn.textContent = 'Fixing\u2026';
+    try { if (root.OfficeProblems) { root.OfficeProblems.report('fixbutton', 'Fix and reload was pressed', {}); if (root.OfficeProblems.flush) root.OfficeProblems.flush(); } } catch (e) {}
+    var urls = [String(root.location.href).split('#')[0]];
+    try { [].forEach.call(d.querySelectorAll('script[src],link[rel=stylesheet][href]'), function (n) { var u = n.src || n.href; if (u && u.indexOf(root.location.origin) === 0) urls.push(u); }); } catch (e) {}
+    var jobs = urls.map(function (u) { try { return root.fetch(u, { cache: 'reload', credentials: 'omit' }).catch(function () {}); } catch (e) { return root.Promise.resolve(); } });
+    var done = false;
+    function go() { if (done) return; done = true; try { root.localStorage.removeItem(HOST_LS); } catch (e) {} try { root.location.reload(); } catch (e) {} }
+    root.Promise.all(jobs).then(function () { root.setTimeout(go, 700); }, function () { root.setTimeout(go, 700); });
+    root.setTimeout(go, 8000);
+  }
+  // v20261214f: when office storage cannot be reached while the app is OPENING (no answer from the server yet on this page), a full-screen page
+  // replaces the app so nothing can be typed. It goes away by itself if the server answers later. Saves keep the small bar above.
+  var okOnce = false, errScreenEl = null;
+  function errScreen() {
+    try {
+      var d = root.document;
+      if (okOnce || errScreenEl || !d || !d.body) return;
+      var o = d.createElement('div');
+      o.setAttribute('role', 'alert');
+      o.style.cssText = 'position:fixed;top:0;left:0;right:0;bottom:0;z-index:2147483600;background:#f3f4f6;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto;font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;color:#1b365d';
+      var c = d.createElement('div');
+      c.style.cssText = 'background:#fff;border:1px solid #d1d5db;border-radius:14px;max-width:440px;width:100%;padding:32px 28px;text-align:center';
+      var ic = d.createElement('div'); ic.textContent = '!';
+      ic.style.cssText = 'width:48px;height:48px;border-radius:50%;border:2px solid #1b365d;margin:0 auto 16px;display:flex;align-items:center;justify-content:center;font-size:26px;font-weight:700';
+      var h = d.createElement('div'); h.textContent = 'Can\u2019t reach office storage';
+      h.style.cssText = 'font-size:21px;font-weight:700;margin:0 0 8px';
+      var t = d.createElement('div'); t.textContent = 'Nothing was lost. Your documents and data are safe. Press the button to refresh the page.';
+      t.style.cssText = 'margin:0 0 20px;line-height:1.45;color:#374151';
+      var b = d.createElement('button'); b.type = 'button'; b.textContent = 'Fix and reload';
+      b.style.cssText = 'background:#1b365d;color:#fff;border:0;border-radius:10px;padding:13px 28px;font:inherit;font-weight:600;width:100%;cursor:pointer';
+      b.onclick = function () { fixGo(b); };
+      var n = d.createElement('div'); n.textContent = 'Still not working after that? Let the office know. The problem is already recorded for us to fix.';
+      n.style.cssText = 'font-size:13px;color:#6b7280;margin:16px 0 0;line-height:1.4';
+      c.appendChild(ic); c.appendChild(h); c.appendChild(t); c.appendChild(b); c.appendChild(n); o.appendChild(c);
+      d.body.appendChild(o); errScreenEl = o;
+    } catch (e) {}
+  }
+  function errScreenOff() { okOnce = true; try { if (errScreenEl && errScreenEl.parentNode) errScreenEl.parentNode.removeChild(errScreenEl); } catch (e) {} errScreenEl = null; }
+
   var fixShown = false;
   function fixBar() {
     try {
@@ -340,17 +383,7 @@
       btn.type = 'button';
       btn.textContent = 'Fix and reload';
       btn.style.cssText = 'background:#1b365d;color:#fff;border:0;border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer';
-      btn.onclick = function () {
-        btn.disabled = true; btn.textContent = 'Fixing…';
-        try { if (root.OfficeProblems) { root.OfficeProblems.report('fixbutton', 'Fix and reload was pressed', {}); if (root.OfficeProblems.flush) root.OfficeProblems.flush(); } } catch (e) {}
-        var urls = [String(root.location.href).split('#')[0]];
-        try { [].forEach.call(d.querySelectorAll('script[src],link[rel=stylesheet][href]'), function (n) { var u = n.src || n.href; if (u && u.indexOf(root.location.origin) === 0) urls.push(u); }); } catch (e) {}
-        var jobs = urls.map(function (u) { try { return root.fetch(u, { cache: 'reload', credentials: 'omit' }).catch(function () {}); } catch (e) { return root.Promise.resolve(); } });
-        var done = false;
-        function go() { if (done) return; done = true; try { root.localStorage.removeItem(HOST_LS); } catch (e) {} try { root.location.reload(); } catch (e) {} }
-        root.Promise.all(jobs).then(function () { root.setTimeout(go, 700); }, function () { root.setTimeout(go, 700); });
-        root.setTimeout(go, 8000);
-      };
+      btn.onclick = function () { fixGo(btn); };
       bar.appendChild(txt); bar.appendChild(btn); d.body.appendChild(bar);
     } catch (e) {}
   }
@@ -390,7 +423,7 @@
     rememberUrl: rememberUrl, rememberedUrl: rememberedUrl,
     urlFor: urlFor, fetchFor: fetchFor, route: route, noteRoute: noteRoute,
     bpUrlFor: bpUrlFor, bpRoute: bpRoute, noteBpRoute: noteBpRoute, bpWebhookUrl: bpWebhookUrl,
-    CF_URL: CF_URL, VERSION: '20261214e', lastRefresh: null, refreshText: refreshText, showInfo: showInfo, clockText: clockText
+    CF_URL: CF_URL, VERSION: '20261214f', lastRefresh: null, refreshText: refreshText, showInfo: showInfo, clockText: clockText
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.OfficeCloud;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
