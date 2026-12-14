@@ -1,5 +1,5 @@
 /**
- * Office problem reporting v20261214c (CallahanOffice).
+ * Office problem reporting v20261214d (CallahanOffice).
  * Quietly tells the Callahan Office server when something goes wrong in an office app, with enough detail to fix it
  * remotely. Nothing is shown to staff. Each report carries: what failed (message, file and line, stack), what the
  * person was doing (the last clicks and the steps just before), the state of the page (tab, in Trello or not,
@@ -11,9 +11,9 @@
  */
 (function (root) {
   if (root.OfficeProblems) return;
-  var BASE = 'https://callahan-office.calvin-callahan.workers.dev';
+  var BASE = 'https://callahan-office.calvin-callahan.workers.dev', BASE2 = 'https://office.repcalvincallahan.com';   // the same server at two addresses
   var URL_ = BASE + '/net-log';
-  var VER = '20261214c', LS = 'officeProblemQ', MAX = 15, seen = {}, sent = 0, busy = false, crumbs = [], T0 = Date.now();
+  var VER = '20261214d', LS = 'officeProblemQ', MAX = 15, seen = {}, sent = 0, busy = false, crumbs = [], T0 = Date.now();
   var quiet = /passwords/i.test(String(root.location && root.location.pathname));
   function lsGet() { try { return JSON.parse(root.localStorage.getItem(LS) || '[]'); } catch (e) { return []; } }
   function lsSet(a) { try { root.localStorage.setItem(LS, JSON.stringify(a.slice(-5))); } catch (e) {} }
@@ -41,8 +41,8 @@
   }
   function post(raw) {
     try {
-      var u = URL_ + '?d=' + encodeURIComponent(raw);
-      if (typeof root.fetch === 'function') return root.fetch(u, { mode: 'no-cors', cache: 'no-store', credentials: 'omit', keepalive: true }).then(function () { return true; }, function () { return false; });
+      var q = '/net-log?d=' + encodeURIComponent(raw), u = BASE + q, u2 = BASE2 + q;
+      if (typeof root.fetch === 'function') { var o = { mode: 'no-cors', cache: 'no-store', credentials: 'omit', keepalive: true }; return root.fetch(u2, o).then(function () { return true; }, function () { return root.fetch(u, o).then(function () { return true; }, function () { return false; }); }); }
       return new Promise(function (ok) { var im = new root.Image(); im.onload = im.onerror = function () { ok(true); }; im.src = u; });
     } catch (e) { return Promise.resolve(false); }
   }
@@ -84,7 +84,7 @@
       if (x) timing = 'last server call: dns ' + Math.round(x.domainLookupEnd - x.domainLookupStart) + 'ms, connect ' + Math.round(x.connectEnd - x.connectStart) + 'ms, tls ' + (x.secureConnectionStart ? Math.round(x.connectEnd - x.secureConnectionStart) : 0) + 'ms, ' + (x.nextHopProtocol || '?') + (x.responseStatus ? ', status ' + x.responseStatus : '') + ', total ' + Math.round(x.duration) + 'ms';
     } catch (e) {}
     return Promise.all([
-      one('server cors', BASE + '/health', 'cors'), one('server nocors', BASE + '/health', 'no-cors'),
+      one('old address cors', BASE + '/health', 'cors'), one('old address nocors', BASE + '/health', 'no-cors'), one('new address cors', BASE2 + '/health', 'cors'), one('new address nocors', BASE2 + '/health', 'no-cors'),
       one('cloudflare trace', 'https://www.cloudflare.com/cdn-cgi/trace', 'no-cors'),
       one('github', 'https://repcallahan.github.io/Office-Budget/img/wi-seal.png', 'no-cors'),
       one('trello', 'https://api.trello.com/1/', 'no-cors'),
