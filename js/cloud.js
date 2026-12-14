@@ -1,5 +1,5 @@
 /**
- * OfficeCloud v20261212c (CallahanOffice): office storage for the Office Power-Ups (Office Hub, Office Budget, Office Passwords).
+ * OfficeCloud v20261214a (CallahanOffice): office storage for the Office Power-Ups (Office Hub, Office Budget, Office Passwords).
  *
  * Every request goes straight to the Callahan Office server (callahan-office). There is no other address and no
  * fallback. The board's saved setting (pluginData "g": {u, s, on}) is read as before and never changed: "s" is the
@@ -49,6 +49,37 @@
     if (!r || !r.at) return 'Last refresh: not yet';
     return 'Last refresh: ' + (Math.max(0, r.ms) / 1000).toFixed(1) + 's at ' + clockText(r.at);
   }
+  /* v20261214a: when the office server cannot be reached, note exactly what the browser said, show a short detail
+     on the error message, and tell the office server (Activity log: "Connection problem") as soon as a message gets through. */
+  var NET_VER = '20261214a', NET_LS = 'officeNetProblem', netBusy = false;
+  function netBrowser() {
+    var u = (root.navigator && root.navigator.userAgent) || '', b = /Edg\//.test(u) ? 'Edge' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : /Firefox\//.test(u) ? 'Firefox' : 'browser';
+    return b + (/Windows/.test(u) ? '/Win' : /Mac OS/.test(u) ? '/Mac' : /iPhone|iPad/.test(u) ? '/iOS' : /Android/.test(u) ? '/Android' : '');
+  }
+  function netNote(e, t0, app) {
+    var n = { app: String(app || 'app'), err: String((e && (e.name || 'Error')) || 'Error') + ': ' + String((e && e.message) || '').slice(0, 40),
+      online: (root.navigator && root.navigator.onLine === false) ? 'no' : 'yes', ms: Math.round(nowMs() - t0), ua: netBrowser(), ver: NET_VER, probe: '' };
+    try { if (root.console) root.console.warn('Office storage not reachable', n); } catch (x) {}
+    netProbe(n).then(function () { netStore(n); netSend(); });
+    return n;
+  }
+  function netProbe(n) {   // tells a blocked connection from a refused answer
+    function one(mode) { try { return root.fetch(CF_URL + '/health', { mode: mode, cache: 'no-store', credentials: 'omit' }).then(function () { return 'ok'; }, function () { return 'fail'; }); } catch (x) { return Promise.resolve('fail'); } }
+    return Promise.all([one('no-cors'), one('cors')]).then(function (r) { n.probe = 'nocors ' + r[0] + ', cors ' + r[1]; }, function () { n.probe = 'probe error'; });
+  }
+  function netStore(n) { try { if (root.localStorage) root.localStorage.setItem(NET_LS, JSON.stringify(n)); } catch (x) {} }
+  function netSend() {   // sends the saved note (if any); keeps it until a send gets through
+    if (netBusy) return; var raw = null;
+    try { raw = root.localStorage && root.localStorage.getItem(NET_LS); } catch (x) {}
+    if (!raw) return; netBusy = true;
+    var done = function () { netBusy = false; try { root.localStorage.removeItem(NET_LS); } catch (x) {} }, fail = function () { netBusy = false; };
+    try {
+      root.fetch(CF_URL + '/net-log', { method: 'POST', mode: 'no-cors', cache: 'no-store', credentials: 'omit', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: raw }).then(done, function () {
+        try { var im = new root.Image(); im.onload = im.onerror = done; im.src = CF_URL + '/net-log?d=' + encodeURIComponent(raw); setTimeout(fail, 8000); } catch (x) { fail(); }
+      });
+    } catch (x) { fail(); }
+  }
+  function netDetail(n) { return n ? ' (' + n.err + '; online ' + n.online + '; waited ' + (n.ms / 1000).toFixed(1) + 's; ' + n.ua + '; v' + n.ver + ')' : ''; }
   function noteRefresh(t0) {
     lastRefresh = { ms: Math.round(nowMs() - t0), at: Date.now() };
     if (root.OfficeCloud) root.OfficeCloud.lastRefresh = lastRefresh;
@@ -123,8 +154,8 @@
       return fetchImpl(target, init);
     }).then(function (res) {
       return res.text();
-    }, function () {
-      throw makeErr('NETWORK');
+    }, function (e) {
+      throw makeErr('NETWORK', { net: netNote(e, t0, payload && payload.app) });
     }).then(function (txt) {
       if (timer) clearTimeout(timer);
       var data;
@@ -132,6 +163,7 @@
       if (!data || typeof data !== 'object') throw makeErr('NOT_UPDATED');
       if (!data.ok) throw makeErr(String(data.code || 'ERROR'), { rev: data.rev });
       if (isReadPayload(payload, 'data')) noteRefresh(t0);
+      netSend();   // a note saved while the server was out of reach goes now
       return data;
     }, function (err) {
       if (timer) clearTimeout(timer);
@@ -266,7 +298,7 @@
   function errorMessage(err, appName) {
     var code = err && err.code;
     appName = appName || 'this app';
-    if (code === 'NETWORK') return 'Could not reach office storage. Check the internet connection and reopen ' + appName + '. Nothing was lost.';
+    if (code === 'NETWORK') return 'Could not reach office storage. Check the internet connection and reopen ' + appName + '. Nothing was lost.' + netDetail(err.net);
     if (code === 'NOT_UPDATED') return 'Office storage did not answer as expected. Reopen ' + appName + ' in a minute. Nothing was lost.';
     if (code === 'BAD_SECRET') return 'Office storage did not accept this board’s key. Nothing was lost.';
     if (code === 'CONFIG_SAVE') return 'Trello would not save the office storage setting on this board. Reopen ' + appName + ' and try again. Nothing was lost.';
