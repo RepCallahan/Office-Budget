@@ -13,7 +13,23 @@
   var PREFIX = 'OFFICEDATA1:';
   var CONFIG_KEY = 'g';
   var TIMEOUT_MS = 25000;
-  var CF_URL = 'https://callahan-office.calvin-callahan.workers.dev';   // the Callahan Office server (the only address)
+  var CF_URL = 'https://callahan-office.calvin-callahan.workers.dev';   // the Callahan Office server (kept as the address shown in links, such as the calendar feed)
+  /* v20261214d: the same server is also reachable at the office's own address. Requests go to the preferred address first and,
+     if it cannot be reached at all (blocked by a network filter, say), to the other one; whichever worked is remembered. */
+  var CF_NEW = 'https://office.repcalvincallahan.com', HOST_LS = 'officeHostPref';
+  function hostOrder() { var p = ''; try { p = root.localStorage.getItem(HOST_LS) || ''; } catch (e) {} return p === 'old' ? [CF_URL, CF_NEW] : [CF_NEW, CF_URL]; }
+  function hostSave(h) { try { root.localStorage.setItem(HOST_LS, h === CF_URL ? 'old' : 'new'); } catch (e) {} }
+  function fetchBoth(f, init, lab) {
+    var hs = hostOrder();
+    return f(hs[0], init).then(function (r) { return r; }, function (e) {
+      if (e && e.name === 'AbortError') throw e;
+      return f(hs[1], init).then(function (r) {
+        hostSave(hs[1]);
+        try { if (root.OfficeProblems) root.OfficeProblems.report('network', 'Address ' + hs[0].replace('https://', '') + ' could not be reached; ' + hs[1].replace('https://', '') + ' worked', { err: String(e && e.name) + ': ' + String(e && e.message).slice(0, 40) }); } catch (x) {}
+        return r;
+      });
+    });
+  }
   var LINK_RE = /^https?:\/\/[^\s/?#]+/i;
 
   function cleanUrl(u) {
@@ -51,7 +67,7 @@
   }
   /* v20261214a: when the office server cannot be reached, note exactly what the browser said, show a short detail
      on the error message, and tell the office server (Activity log: "Connection problem") as soon as a message gets through. */
-  var NET_VER = '20261214c', NET_LS = 'officeNetProblem', netBusy = false;
+  var NET_VER = '20261214d', NET_LS = 'officeNetProblem', netBusy = false;
   function netBrowser() {
     var u = (root.navigator && root.navigator.userAgent) || '', b = /Edg\//.test(u) ? 'Edge' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : /Firefox\//.test(u) ? 'Firefox' : 'browser';
     return b + (/Windows/.test(u) ? '/Win' : /Mac OS/.test(u) ? '/Mac' : /iPhone|iPad/.test(u) ? '/iOS' : /Android/.test(u) ? '/Android' : '');
@@ -103,7 +119,7 @@
   // fetch() for the Hub's own phone requests (same Response back)
   function fetchFor(u, payload, init) {
     var t0 = nowMs();
-    return root.fetch(CF_URL, init).then(function (res) {
+    return fetchBoth(function (u, i) { return root.fetch(u, i); }, init).then(function (res) {
       if (res && res.ok && isReadPayload(payload, 'phone')) noteRefresh(t0);
       return res;
     });
@@ -159,9 +175,9 @@
       init.signal = ctrl.signal;
       timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, opts.timeout || TIMEOUT_MS);
     }
-    var target = CF_URL, t0 = nowMs();   // v20261212c: always the Callahan Office server (the saved board marker is not used)
+    var t0 = nowMs();   // the Callahan Office server (the saved board marker is not used); two addresses, see fetchBoth
     return Promise.resolve().then(function () {
-      return fetchImpl(target, init);
+      return fetchBoth(fetchImpl, init, lab);
     }).then(function (res) {
       return res.text();
     }, function (e) {
@@ -341,7 +357,7 @@
     rememberUrl: rememberUrl, rememberedUrl: rememberedUrl,
     urlFor: urlFor, fetchFor: fetchFor, route: route, noteRoute: noteRoute,
     bpUrlFor: bpUrlFor, bpRoute: bpRoute, noteBpRoute: noteBpRoute, bpWebhookUrl: bpWebhookUrl,
-    CF_URL: CF_URL, VERSION: '20261212c', lastRefresh: null, refreshText: refreshText, showInfo: showInfo, clockText: clockText
+    CF_URL: CF_URL, VERSION: '20261214d', lastRefresh: null, refreshText: refreshText, showInfo: showInfo, clockText: clockText
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = root.OfficeCloud;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
