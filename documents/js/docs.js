@@ -1219,7 +1219,11 @@
     url = String(url || '');
     if (!url || !payload) return Promise.resolve({ ok: false, code: 'BAD_REQUEST' });
     var body = JSON.stringify(payload);
-    var fetchFn = opts.fetch || (typeof fetch === 'function' ? fetch : null);
+    var fetchFn = opts.fetch || null;
+    if (!fetchFn && root.OfficeCloud && typeof root.OfficeCloud.fetchFor === 'function') {   // v20261215: always go through the office server's own address, with the backup address (the saved link is only a board marker)
+      fetchFn = function (u, init) { return root.OfficeCloud.fetchFor(u, payload, init); };
+    }
+    if (!fetchFn) fetchFn = typeof fetch === 'function' ? fetch : null;
     if (!fetchFn) return Promise.resolve({ ok: false, code: 'NO_FETCH' });
     return fetchFn(url, {
       method: 'POST',

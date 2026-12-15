@@ -900,8 +900,7 @@ function emailOf(id) {
 }
 function notify(kind, r, list) {
   var c = emCfg(), ev = c.events[kind];
-  if (!ev || !ev.on || !r) return null;
-  if (!(ev.req || ev.app)) return null;
+  if (!ev || !r) return null;   // v20261215: the Administrator's settings decide (the office server checks On, Staff and Approvers before sending), not this Hub's own copy
   if (kind === 'reminder' || kind === 'digest' || kind === 'upcoming') return null; // scheduled: the office server's daily run sends these
   SYNC.queue.push({ kind: kind, id: r.id });
   return 'email';
