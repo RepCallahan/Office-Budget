@@ -955,7 +955,7 @@ function rMine() {
     h += '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Policy</th><th>Dates</th><th>Duration</th><th>Reason</th><th>Status</th><th>Submitted</th><th></th></tr></thead><tbody>';
     mine.forEach(function (r) {
       var canC = (r.status === 'pending' || r.status === 'approved') && r.end >= todayStr();
-      h += '<tr><td><b>' + esc(pol(r.pol).name) + '</b></td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td><div class="wrap">' + esc(r.reason || '—') + (r.note ? '<div class="sub">Note: ' + esc(r.note) + '</div>' : '') + '</div></td><td>' + reqStatusBadge(r) + chgSub(r) + adjLines(r) + (r.auto ? '<div class="sub">Auto-approved</div>' : '') + (r.override ? '<div class="sub">Added by ' + esc(emp(r.by).name) + ' (admin override)</div>' : '') + '</td><td class="sub">' + fStamp(r.submitted) + '</td><td class="acts">' + (canC ? '<button type="button" class="ghost sm" data-cancel="' + r.id + '">Cancel</button>' : '') + (canChange(r) ? ' <button type="button" class="ghost sm" data-change="' + r.id + '">Change</button>' : '') + (canBack(r) ? ' <button type="button" class="ghost sm" data-back="' + r.id + '">I’m back</button>' : '') + (canMadeUp(r) ? ' <button type="button" class="ghost sm" data-madeup="' + r.id + '">Made up time</button>' : '') + (adjAll().filter(function (x) { return x.req === r.id && x.status === 'pending'; }).map(function (x) { return ' <button type="button" class="ghost sm" data-acancel="' + x.id + '" data-akind="' + adjKind(x) + '">Cancel ' + (x.bk ? 'I’m back' : x.ch ? 'change' : 'made up') + '</button>'; }).join('')) + '</td></tr>';
+      h += '<tr><td><b>' + esc(pol(r.pol).name) + '</b></td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td><div class="wrap">' + esc(r.reason || '—') + (r.note ? '<div class="sub">Note: ' + esc(r.note) + '</div>' : '') + '</div></td><td>' + reqStatusBadge(r) + chgSub(r) + adjLines(r) + (r.auto ? '<div class="sub">Auto-approved</div>' : '') + (r.override ? '<div class="sub">Added by ' + esc(emp(r.by).name) + ' (admin override)</div>' : '') + '</td><td class="sub">' + fStamp(r.submitted) + '</td><td class="acts">' + (canC ? '<button type="button" class="ghost sm" data-cancel="' + r.id + '">Cancel</button>' : '') + (canChange(r) ? ' <button type="button" class="ghost sm" data-change="' + r.id + '">Change</button>' : '') + (canBack(r) ? ' <button type="button" class="ghost sm" data-back="' + r.id + '">I’m back</button>' : '') + (canMadeUp(r) ? ' <button type="button" class="ghost sm" data-madeup="' + r.id + '">Make time up</button>' : '') + (adjAll().filter(function (x) { return x.req === r.id && x.status === 'pending'; }).map(function (x) { return ' <button type="button" class="ghost sm" data-acancel="' + x.id + '" data-akind="' + adjKind(x) + '">Cancel ' + (x.bk ? 'I’m back' : x.ch ? 'change' : 'made up') + '</button>'; }).join('')) + '</td></tr>';
     });
     if (!mine.length) h += '<tr><td colspan="7" class="sub">No requests yet.</td></tr>';
     h += '</tbody></table></div></div>';
@@ -1929,38 +1929,48 @@ function decideBack(id, kind) {
 function muMonday(d) { var w = pd(d).getDay(); return addDays(d, w === 0 ? -6 : 1 - w); }
 function muWeekOk(r, d) { if (!/^\d{4}-\d{2}-\d{2}$/.test(d || '') || !r) return false; var w = pd(d).getDay(); if (w === 0 || w === 6) return false; var m = muMonday(d); return m >= muMonday(r.start) && m <= muMonday(r.end); }
 function muWeekText(r) { var a = muMonday(r.start), b = addDays(muMonday(r.end), 4); return 'Mon ' + fShort(a) + ' – Fri ' + fShort(b); }
+/* v37: only time actually taken off in that same Monday to Friday week can be made up (a request over several weeks is counted week by week) */
+function muWeekTaken(r, d) { var m = muMonday(d), a = m > r.start ? m : r.start, b = addDays(m, 4) < r.end ? addDays(m, 4) : r.end; if (a > b) return 0; return Math.round(reqHoursSum(r.emp, a, b, r.mode === 'custom', r.from, r.to) * 1000); }
+function muWeekUsed(r, d) { var m = muMonday(d), e = addDays(m, 4), s_ = 0; muEntries(r.id).forEach(function (x) { if ((x.status === 'approved' || x.status === 'pending') && x.date >= m && x.date <= e) s_ += Math.round(+x.mh || 0); }); return s_; }
+function muWeekLeft(r, d) { return Math.max(0, muWeekTaken(r, d) - muWeekUsed(r, d)); }
 function muWeekMsg(r) { return 'Made up time must be in the same work week as the time off: ' + muWeekText(r) + ' (Monday to Friday).'; }
 function madeUpDialog(id) {
   var r = reqById(id); if (!r || !canMadeUp(r)) return;
   var p = pol(r.pol), left = muCapLeft(r);
-  modal('Made up time',
-    '<p class="muted"><b>' + esc(p ? p.name : '') + '</b> · ' + fRange(r.start, r.end) + (r.mode === 'custom' ? ' · ' + tlabel(r) : '') + ' · ' + durPlain(r) + '<br>You can add up to ' + hrs(left) + ' for this request.</p>' +
-    '<div class="form-grid"><div class="field"><label for="mu-hrs">Hours made up</label><input type="text" inputmode="decimal" id="mu-hrs" placeholder="e.g. 2.5"></div>' +
-    '<div class="field"><label for="mu-date">Date worked</label><input type="date" id="mu-date" value="' + todayStr() + '"></div></div>' +
-    '<div class="field"><label for="mu-note">Note</label><input type="text" id="mu-note" maxlength="200" placeholder="e.g. Worked Saturday morning"></div>' +
+  modal('Make time up',
+    '<p class="muted"><b>' + esc(p ? p.name : '') + '</b> · ' + fRange(r.start, r.end) + (r.mode === 'custom' ? ' · ' + tlabel(r) : '') + ' · ' + durPlain(r) + '<br>Pick the day and the hours you will work extra. You can make up to ' + hrs(left) + ' for this request.</p>' +
+    '<div class="field"><label for="mu-date">Day you will make it up</label><input type="date" id="mu-date" value="' + (muWeekOk(r, r.start) ? r.start : muMonday(r.start)) + '"></div>' +
+    '<div class="form-grid"><div class="field"><label for="mu-from">From</label><input type="time" id="mu-from" step="900"></div>' +
+    '<div class="field"><label for="mu-to">To</label><input type="time" id="mu-to" step="900"></div></div>' +
+    '<div class="summary" id="mu-len"></div>' +
+    '<div class="field"><label for="mu-note">Note <span class="opt">(optional)</span></label><input type="text" id="mu-note" maxlength="200"></div>' +
     '<div class="summary" id="mu-week"></div>' +
-    '<p class="muted small-note">An admin has to approve this. The hours go back to your ' + esc(p ? p.name : '') + '.</p>',
+    '<p class="muted small-note">An admin has to approve this before you work the extra time. Once approved, the hours go back to your ' + esc(p ? p.name : '') + '.</p>',
     'Send for approval', function () {
-      var mh = mhParse($('mu-hrs').value), dt = $('mu-date').value, what = $('mu-note').value.trim();
-      if (!(mh > 0) || mh > 24000) return 'Enter the hours, like 2.5 (more than 0, up to 24, up to 3 decimals).';
+      var dt = $('mu-date').value, what = $('mu-note').value.trim(), f_ = $('mu-from').value, t_ = $('mu-to').value;
+      if (!f_ || !t_) return 'Pick the time you will start and finish.';
+      if (tmin(t_) <= tmin(f_)) return 'The finish time must be after the start time.';
+      var mh = Math.round((tmin(t_) - tmin(f_)) * 1000 / 60);
       if (mh > muCapLeft(r)) return 'That is more than the ' + hrs(muCapLeft(r)) + ' left on this request.';
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return 'Pick the date you worked.';
+      if (dt < todayStr()) return 'That day has already passed. Pick today or a later day, and wait for approval before working it.';
       if (!muWeekOk(r, dt)) return muWeekMsg(r);   // v36
-      if (!what) return 'Add a short note.';
-      var x = { id: uid(), mu: 1, req: r.id, emp: r.emp, pol: r.pol, mh: mh, date: dt, what: what, status: 'pending', submitted: new Date().toISOString(), by: null, at: null, note: '' };
+      if (mh > muWeekLeft(r, dt)) return 'You took ' + hrs(muWeekTaken(r, dt)) + ' off that week' + (muWeekUsed(r, dt) ? ' (' + hrs(muWeekUsed(r, dt)) + ' already made up or waiting)' : '') + ', so you can make up at most ' + hrs(muWeekLeft(r, dt)) + ' that week.';
+      var x = { id: uid(), mu: 1, req: r.id, emp: r.emp, pol: r.pol, mh: mh, date: dt, from: f_, to: t_, what: what, status: 'pending', submitted: new Date().toISOString(), by: null, at: null, note: '' };
       st.madeUp = st.madeUp || []; st.madeUp.push(x);
       var n = notify('madeup_submitted', x); save(); render(); refreshNav();
       toast('Made up time sent for approval: ' + hrs(mh) + '.' + (n ? ' Email notification on its way.' : ''));
     }, { small: true, init: function () {
-      var upd = function () { var d = $('mu-date').value, el = $('mu-week'), bad = !!d && !muWeekOk(r, d); el.className = 'summary' + (bad ? ' warn' : ''); el.textContent = 'Make-up dates allowed: ' + muWeekText(r) + ' (Monday to Friday).'; };
-      $('mu-date').addEventListener('input', upd); $('mu-date').addEventListener('change', upd); upd();
+      var upd = function () { var d = $('mu-date').value, el = $('mu-week'), bad = !!d && !muWeekOk(r, d); el.className = 'summary' + (bad ? ' warn' : ''); el.textContent = 'Make-up dates allowed: ' + muWeekText(r) + ' (Monday to Friday)' + (!bad && d ? '. You can make up ' + hrs(muWeekLeft(r, d)) + ' that week.' : '.');
+        var f_ = $('mu-from').value, t_ = $('mu-to').value, ln = $('mu-len'); ln.textContent = f_ && t_ && tmin(t_) > tmin(f_) ? 'That is ' + hrs(Math.round((tmin(t_) - tmin(f_)) * 1000 / 60)) + '.' : ''; };
+      ['mu-date', 'mu-from', 'mu-to'].forEach(function (k) { $(k).addEventListener('input', upd); $(k).addEventListener('change', upd); }); upd();
     } });
 }
 function decideMadeUp(id, kind) {
   var x = muOf(id); if (!x || x.status !== 'pending' || !canDecideComp(x)) return;
   var r = reqById(x.req), approve = kind === 'approve', p = pol(x.pol), b = p && hasBal(x.emp, p) ? balance(x.emp, x.pol, x.date) : null;
   modal(approve ? 'Approve made up time' : 'Reject made up time',
-    '<p class="muted"><b>' + esc(emp(x.emp).name) + '</b> · ' + esc(p ? p.name : '') + (r ? ' · ' + fRange(r.start, r.end) : '') + '<br>' + fLong(x.date) + ' · ' + hrs(x.mh) + (x.what ? '<br>“' + esc(x.what) + '”' : '') + '</p>' +
+    '<p class="muted"><b>' + esc(emp(x.emp).name) + '</b> · ' + esc(p ? p.name : '') + (r ? ' · ' + fRange(r.start, r.end) : '') + '<br>' + fLong(x.date) + (x.from ? ' · ' + fT(x.from) + ' to ' + fT(x.to) : '') + ' · ' + hrs(x.mh) + (x.what ? '<br>“' + esc(x.what) + '”' : '') + '</p>' +
     (approve && b ? '<div class="summary">' + esc(p.name) + ' now ' + hrs(b.remaining) + ', after approval ' + hrs(b.remaining + Math.round(+x.mh || 0)) + '.</div>' : '') +
     '<div class="field"><label for="md-note">Note to ' + esc(emp(x.emp).name) + ' <span class="opt">(optional)</span></label><textarea class="sm" id="md-note" maxlength="1000"></textarea></div>',
     approve ? 'Approve' : 'Reject', function () {
@@ -1978,7 +1988,7 @@ function adjSummary(x) {
   if (x.ch) { var w_ = x.was || {}; return 'Change to <b>' + chWhen(x.nw) + '</b><div class="sub">Now ' + (w_.start ? chWhen(w_) : '') + ' · ' + esc((pol(x.pol) || {}).name || '') + '</div>' + (x.nw.reason ? '<div class="sub">' + esc(x.nw.reason) + '</div>' : ''); }
   var r = entReq(x), p = pol(x.pol), rr = r ? fRange(r.start, r.end) : '';
   if (x.bk) return 'Back at <b>' + fT(x.time) + '</b> on ' + fShort(x.date) + (x.status === 'approved' ? ' · ' + hrs(x.retMh) + ' returned' : '') + '<div class="sub">' + esc(p ? p.name : '') + (rr ? ' · ' + rr : '') + '</div>';
-  return '<b>' + hrs(x.mh) + '</b> worked ' + fShort(x.date) + (x.what ? '<div class="sub">' + esc(x.what) + '</div>' : '') + '<div class="sub">' + esc(p ? p.name : '') + (rr ? ' · ' + rr : '') + '</div>';
+  return '<b>' + hrs(x.mh) + '</b> ' + (x.status === 'pending' ? 'to make up ' : 'made up ') + fShort(x.date) + (x.from ? ', ' + fT(x.from) + ' to ' + fT(x.to) : '') + (x.what ? '<div class="sub">' + esc(x.what) + '</div>' : '') + '<div class="sub">' + esc(p ? p.name : '') + (rr ? ' · ' + rr : '') + '</div>';
 }
 function adjPendCard(x) {
   var p = pol(x.pol), r = entReq(x);
@@ -2017,7 +2027,8 @@ function muFieldRows(aud, x) {
   function add(k, label, v) { if (f.indexOf(k) >= 0 && v) rows.push([label, v]); }
   add('name', 'Who', emp(x.emp).name);
   if (p) rows.push(['Type', p.name + ' (made up time)']);
-  rows.push(['Date worked', x.date]);
+  rows.push(['Day to make up', x.date]);
+  if (x.from) rows.push(['Time', fT(x.from) + ' to ' + fT(x.to)]);
   rows.push(['Hours', hrs(x.mh)]);
   if (q) rows.push(['Request', isoRange(q)]);
   if (x.what) rows.push(['Note', x.what]);
