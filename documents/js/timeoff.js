@@ -1695,7 +1695,7 @@ function overrideDialog() {
         $('o-times').hidden = mode !== 'custom'; $('o-end-wrap').hidden = mode === 'custom';
         var a = $('o-start').value, b = mode === 'custom' ? a : $('o-end').value, sum = $('o-sum');
         if (!a || !b || b < a) { sum.textContent = 'Pick a first and last day.'; return; }
-        var n = workdaysFor(emp_, a, b).length, H_ = schedOf(emp_).hours, hrs = mode === 'custom' ? Math.max(0, (tmin($('o-to').value) - tmin($('o-from').value)) / 60) : H_;
+        var n = workdaysFor(emp_, a, b).length, H_ = schedOf(emp_).hours;   // v20261216b: a local named hrs hid the hrs() function and broke this summary line
         if (!p) { sum.textContent = 'No policies are assigned to ' + emp(emp_).name + '.'; return; }
         var days = Math.round(reqHoursSum(emp_, a, b, mode === 'custom', $('o-from').value, $('o-to').value) * 1000), line = n + ' scheduled day' + (n === 1 ? '' : 's') + ' for ' + emp(emp_).name + ' · ' + hrs(days);
         if (hasBal(emp_, p)) { var bl = balance(emp_, p.id, a); line += ' · ' + p.name + ' left after: ' + hrs(bl.remaining - days) + (bl.remaining - days < 0 ? ' (over the balance, allowed by override)' : ''); }
