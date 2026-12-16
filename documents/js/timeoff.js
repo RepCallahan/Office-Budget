@@ -1577,7 +1577,12 @@ function rApprovals() {
   $('sec-to-approvals').innerHTML = h;
   if (focusReq) {   // opened from a calendar bar: scroll to that request and flash it
     var fr = $('sec-to-approvals').querySelector('[data-rid="' + focusReq + '"]'); focusReq = null;
-    if (fr) { fr.scrollIntoView({ block: 'center' }); fr.style.transition = 'box-shadow .4s'; fr.style.boxShadow = '0 0 0 3px #c9a227'; setTimeout(function () { fr.style.boxShadow = ''; }, 2600); }
+    if (fr) setTimeout(function () {   // after the page has put itself back at the top
+      fr.scrollIntoView({ block: 'center' });
+      var was = fr.style.background; fr.style.transition = 'background .4s'; fr.style.background = '#fff0b3';
+      if (fr.tagName !== 'TR') fr.style.boxShadow = '0 0 0 3px #c9a227';
+      setTimeout(function () { fr.style.background = was; fr.style.boxShadow = ''; }, 3200);
+    }, 120);
   }
 }
 /* ---------- v19: History cleanup ---------- */
