@@ -1175,7 +1175,7 @@ function rCalendar() {
         var vs = r.start < first ? first : r.start, ve = r.end > last ? last : r.end;
         var i0 = days.indexOf(vs), i1 = days.indexOf(ve); if (i0 < 0 || i1 < 0) return;
         var top = Math.round((rowH - (lanes.length * 30 - 6)) / 2) + li * 30;
-        h += '<div class="mcal-bar ' + kk + ' ' + r.status + (r.start < first ? ' cont-l' : '') + (r.end > last ? ' cont-r' : '') + '" style="' + pos(i0, i1) + ';top:' + top + 'px" data-tip="' + esc(barTipText(e, r)) + '" tabindex="0"><span class="mcal-bar-label">' + esc(calLabel(r, i1 - i0 + 1)) + '</span></div>';
+        h += '<div class="mcal-bar ' + kk + ' ' + r.status + (r.start < first ? ' cont-l' : '') + (r.end > last ? ' cont-r' : '') + '" style="' + pos(i0, i1) + ';top:' + top + 'px' + (isAdmin() ? ';cursor:pointer' : '') + '" data-tip="' + esc(barTipText(e, r)) + '" tabindex="0"' + (isAdmin() ? ' data-req="' + r.id + '"' : '') + '><span class="mcal-bar-label">' + esc(calLabel(r, i1 - i0 + 1)) + '</span></div>';
       });
     });
     h += ddCols('top') + '</div></td></tr>';   // v32b: second District Day layer, above the time-off bars
@@ -1551,7 +1551,7 @@ function rApprovals() {
   if (!pend.length && !cpend.length && !adjPending().length) h += '<div class="empty"><strong>All caught up</strong>No requests are waiting for approval.</div>';
   pend.forEach(function (r) {
     var p0 = pol(r.pol), limited = hasBal(r.emp, p0), b = limited ? balance(r.emp, r.pol, r.start) : null, over = limited ? (b.remaining - mhOf(r)) : 0;
-    h += '<div class="pend-card"><div class="pend-main"><h3>' + whoHtml(emp(r.emp)) + ' <span class="badge">' + esc(p0.name) + '</span></h3><div><b>' + fRange(r.start, r.end) + '</b>' + (r.mode === 'custom' ? ' · ' + tlabel(r) + (r.start !== r.end ? ' each day' : '') : '') + ' · ' + durText(r) + '</div>' +
+    h += '<div class="pend-card" data-rid="' + r.id + '"><div class="pend-main"><h3>' + whoHtml(emp(r.emp)) + ' <span class="badge">' + esc(p0.name) + '</span></h3><div><b>' + fRange(r.start, r.end) + '</b>' + (r.mode === 'custom' ? ' · ' + tlabel(r) + (r.start !== r.end ? ' each day' : '') : '') + ' · ' + durText(r) + '</div>' +
       (r.reason ? '<div>“' + esc(r.reason) + '”</div>' : '') + '<div class="ann-meta">Submitted ' + fStamp(r.submitted) + (r.edAt ? ' · ' + (lastBackEdit(r) && lastBackEdit(r).back ? 'back early, approved by ' : 'changed by ') + esc(emp(r.edBy).name) : '') + (limited ? ' · remaining now ' + hrs(b.remaining) + ', after approval ' + hrs(over) : '') + '</div>' +
       (limited && over < 0 ? '<div class="need">Over the balance by ' + hrs(-over) + ' if approved.</div>' : '') + covWarnHtml(r) + covOverlapHtml(r) +
       '<div class="pend-acts">' + iconBtn('req-edit', r.id, 'Edit request', ICO_EDIT) + iconBtn('req-del', r.id, 'Delete request', ICO_DEL, true) + '</div></div>' +
@@ -1569,12 +1569,16 @@ function rApprovals() {
     var decided = r.override ? 'Added by ' + esc(emp(r.by).name) + ' (override)<br>' + fStamp(r.at) : r.auto && r.status !== 'cancelled' ? 'Auto-approved' : (r.by ? esc(emp(r.by).name) + '<br>' : '') + (r.at && !r.del ? fStamp(r.at) : '');
     if (r.del) decided = 'Deleted by ' + esc(emp(r.del.by).name) + '<br>' + fStamp(r.del.at);
     else if (r.edAt) decided += '<br>' + (lastBackEdit(r) && lastBackEdit(r).back ? 'Back early, approved by ' : 'Changed by ') + esc(emp(r.edBy).name) + ', ' + fStamp(r.edAt);
-    h += '<tr><td>' + whoHtml(emp(r.emp), 'who-sm') + '</td><td>' + esc(pol(r.pol).name) + '</td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td>' + tipCell(r.reason) + '</td><td>' + reqStatusBadge(r) + adjLines(r) + (r.override ? ' <span class="badge ovr">Admin override</span>' : '') + '</td><td class="sub">' + decided + '</td><td>' + tipCell(r.note) + '</td><td class="acts">' +
+    h += '<tr data-rid="' + r.id + '"><td>' + whoHtml(emp(r.emp), 'who-sm') + '</td><td>' + esc(pol(r.pol).name) + '</td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td>' + tipCell(r.reason) + '</td><td>' + reqStatusBadge(r) + adjLines(r) + (r.override ? ' <span class="badge ovr">Admin override</span>' : '') + '</td><td class="sub">' + decided + '</td><td>' + tipCell(r.note) + '</td><td class="acts">' +
       (r.status === 'approved' ? iconBtn('req-edit', r.id, 'Edit request', ICO_EDIT) + iconBtn('req-del', r.id, 'Delete request', ICO_DEL, true) : '') + '</td></tr>';
   });
   if (!hist.length) h += '<tr><td colspan="9" class="sub">No requests match these filters.</td></tr>';
   h += '</tbody></table></div></div>';
   $('sec-to-approvals').innerHTML = h;
+  if (focusReq) {   // opened from a calendar bar: scroll to that request and flash it
+    var fr = $('sec-to-approvals').querySelector('[data-rid="' + focusReq + '"]'); focusReq = null;
+    if (fr) { fr.scrollIntoView({ block: 'center' }); fr.style.transition = 'box-shadow .4s'; fr.style.boxShadow = '0 0 0 3px #c9a227'; setTimeout(function () { fr.style.boxShadow = ''; }, 2600); }
+  }
 }
 /* ---------- v19: History cleanup ---------- */
 var hc = { preset: 'm12', from: '', to: '', emp: 'all', pol: 'all' };
@@ -2213,26 +2217,28 @@ function editReqDialog(id) {
   var custom = r.mode === 'custom', p = pol(r.pol);
   modal('Edit time off · ' + emp(r.emp).name,
     '<p class="ovr-flag"><span class="badge ovr">Admin edit</span> Changes apply right away and skip notice and limit checks. ' + esc(emp(r.emp).name) + ' gets an email and a phone notification.</p>' +
-    '<div class="form-grid"><div class="field"><label>Staff member</label><input type="text" value="' + esc(emp(r.emp).name) + '" disabled></div><div class="field"><label>Policy</label><input type="text" value="' + esc(p ? p.name : '') + '" disabled></div></div>' +
-    '<div class="field"><label>Time</label><div class="seg"><label class="check"><input type="radio" name="e-mode" value="full"' + (custom ? '' : ' checked') + '> <span>Full days</span></label>' + (p && p.custom || custom ? '<label class="check"><input type="radio" name="e-mode" value="custom"' + (custom ? ' checked' : '') + '> <span>Custom hours (one day)</span></label>' : '') + '</div></div>' +
+    '<div class="form-grid"><div class="field"><label>Staff member</label><input type="text" value="' + esc(emp(r.emp).name) + '" disabled></div><div class="field"><label for="e-pol">Policy</label><select id="e-pol">' + st.policies.filter(function (q) { return q.id === r.pol || polFor(q, r.emp); }).map(function (q) { return '<option value="' + esc(q.id) + '"' + (q.id === r.pol ? ' selected' : '') + '>' + esc(q.name) + '</option>'; }).join('') + '</select></div></div>' +
+    '<div class="field"><label>Time</label><div class="seg"><label class="check"><input type="radio" name="e-mode" value="full"' + (custom ? '' : ' checked') + '> <span>Full days</span></label>' + (custom || st.policies.some(function (q) { return q.custom && (q.id === r.pol || polFor(q, r.emp)); }) ? '<label class="check"><input type="radio" name="e-mode" value="custom"' + (custom ? ' checked' : '') + '> <span>Custom hours (one day)</span></label>' : '') + '</div></div>' +
     '<div class="form-grid"><div class="field"><label for="e-start">First day</label><input type="date" id="e-start" value="' + r.start + '"></div><div class="field" id="e-end-wrap"><label for="e-end">Last day</label><input type="date" id="e-end" value="' + r.end + '"></div></div>' +
     '<div class="form-grid" id="e-times"' + (custom ? '' : ' hidden') + '><div class="field"><label for="e-from">Out from</label><input type="time" id="e-from" step="900" value="' + (r.from || '13:00') + '"></div><div class="field"><label for="e-to">Back at</label><input type="time" id="e-to" step="900" value="' + (r.to || '17:00') + '"></div></div>' +
     '<div class="field"><label for="e-reason">Reason / note <span class="opt">(optional)</span></label><textarea class="sm" id="e-reason" maxlength="1000">' + esc(r.reason || '') + '</textarea></div>' +
     '<div class="summary" id="e-sum"></div>',
     'Save changes', function () {
-      var mode = (document.querySelector('input[name=e-mode]:checked') || {}).value || 'full', a = $('e-start').value, b = mode === 'custom' ? a : $('e-end').value, from = $('e-from').value, to = $('e-to').value, reason = $('e-reason').value.trim();
+      var mode = (document.querySelector('input[name=e-mode]:checked') || {}).value || 'full', a = $('e-start').value, b = mode === 'custom' ? a : $('e-end').value, from = $('e-from').value, to = $('e-to').value, reason = $('e-reason').value.trim(), np = pol($('e-pol').value) || p;
       if (!a || !b || b < a) return 'The last day must be on or after the first day.';
+      if (mode === 'custom' && !(np && np.custom) && !(np && p && np.id === p.id && r.mode === 'custom')) return np.name + ' doesn’t allow custom hours. Pick another policy, or turn on custom hours for it in the policy settings.';
       if (!workdaysFor(r.emp, a, b).length) return 'None of those days are on ' + emp(r.emp).name + '’s schedule (' + schedDaysLabel(r.emp) + ').';
       if (mode === 'custom' && !(tmin(to) > tmin(from))) return 'The end time must be after the start time.';
       if (mode === 'custom' && customOutsideSched(r.emp, a, from, to)) return 'Those hours are outside ' + emp(r.emp).name + '’s office hours that day (' + schedWinLabel(schedDayWin(r.emp, a)) + ').';
       var clash = st.requests.filter(function (q) { return q.id !== r.id && q.emp === r.emp && (q.status === 'approved' || q.status === 'pending') && q.start <= b && q.end >= a && !(q.mode === 'custom' && mode === 'custom' && !(tmin(from) < tmin(q.to) && tmin(to) > tmin(q.from))); })[0];
       if (clash) return 'This overlaps ' + emp(r.emp).name + '’s ' + pol(clash.pol).name + ' (' + fRange(clash.start, clash.end) + ', ' + clash.status + ').';
       var nf = mode === 'custom' ? from : '', nt = mode === 'custom' ? to : '';
-      if (a === r.start && b === r.end && mode === r.mode && nf === (r.from || '') && nt === (r.to || '') && reason === (r.reason || '')) return 'Nothing changed.';
+      if (np.id === r.pol && a === r.start && b === r.end && mode === r.mode && nf === (r.from || '') && nt === (r.to || '') && reason === (r.reason || '')) return 'Nothing changed.';
       var before = reqSnap(r), evB = r.status === 'approved' ? icsReqEvents(r) : [], now = new Date().toISOString();
       if (b !== r.end || mode !== r.mode) delete r.endT;   // v34: an early return time belongs to the old last day
+      var polWas = r.pol; r.pol = np.id;   // an admin can move an approved request to another policy; hours move with it
       r.start = a; r.end = b; r.mode = mode; r.from = nf; r.to = nt; r.hrs = mode === 'custom' ? (tmin(to) - tmin(from)) / 60 : 0; r.reason = reason;
-      r.edits = (Array.isArray(r.edits) ? r.edits : []).concat([{ by: st.me, at: now, before: before }]).slice(-20); r.edAt = now; r.edBy = st.me;
+      r.edits = (Array.isArray(r.edits) ? r.edits : []).concat([polWas !== np.id ? { by: st.me, at: now, before: before, polWas: polWas } : { by: st.me, at: now, before: before }]).slice(-20); r.edAt = now; r.edBy = st.me;
       if (evB.length) { var keep = icsReqEvents(r).map(function (x) { return x.uid; }); icsGoneAdd(evB.filter(function (x) { return keep.indexOf(x.uid) < 0; })); }   // calendars drop days that were removed
       var n = notify('edited', r); save(); render(); refreshNav();
       toast('Saved: ' + fRange(r.start, r.end) + ' · ' + hrs(mhOf(r)) + '.' + (n ? ' ' + emp(r.emp).name + ' will be notified.' : ''));
@@ -2243,10 +2249,11 @@ function editReqDialog(id) {
         var a = $('e-start').value, b = mode === 'custom' ? a : $('e-end').value, sum = $('e-sum');
         if (!a || !b || b < a) { sum.textContent = 'Pick a first and last day.'; return; }
         var n = workdaysFor(r.emp, a, b).length, mh = Math.round(reqHoursSum(r.emp, a, b, mode === 'custom', $('e-from').value, $('e-to').value) * 1000), line = n + ' scheduled day' + (n === 1 ? '' : 's') + ' · ' + hrs(mh) + ' (was ' + hrs(mhOf(r)) + ')';
-        if (p && hasBal(r.emp, p) && r.status === 'approved') { var bl = balance(r.emp, p.id, a); line += ' · ' + p.name + ' left after: ' + hrs(bl.remaining + mhOf(r) - mh); }
+        var sp = pol($('e-pol').value) || p;
+        if (sp && hasBal(r.emp, sp) && r.status === 'approved') { var bl = balance(r.emp, sp.id, a), back = sp.id === r.pol ? mhOf(r) : 0; line += ' · ' + sp.name + ' left after: ' + hrs(bl.remaining + back - mh); }
         sum.textContent = line;
       };
-      ['e-start', 'e-end', 'e-from', 'e-to'].forEach(function (i) { $(i).addEventListener('input', upd); $(i).addEventListener('change', upd); });
+      ['e-pol', 'e-start', 'e-end', 'e-from', 'e-to'].forEach(function (i) { $(i).addEventListener('input', upd); $(i).addEventListener('change', upd); });
       Array.prototype.forEach.call(document.getElementsByName('e-mode'), function (x) { x.addEventListener('change', upd); });
       upd();
     } });
@@ -2620,7 +2627,7 @@ function availCard() {
 
 /* ---------- link to the v11 Hub (board members, who am I, admin) ---------- */
 var apprTab = 'req';   // v33
-var cur = null, mineTab = 'balances', setTab = 'general', histPol = 'all', histStat = 'all', histEmp = 'all';
+var focusReq = null, cur = null, mineTab = 'balances', setTab = 'general', histPol = 'all', histStat = 'all', histEmp = 'all';
 var calStart, holYear;
 var SECTIONS = { 'to-mine': rMine, 'to-calendar': rCalendar, 'to-approvals': rApprovals, 'to-settings': rTOSettings };
 var ADMIN_ONLY = { 'to-approvals': 1, 'to-settings': 1 };
@@ -2659,6 +2666,11 @@ function go(s) {
 }
 
 /* ---------- events (only inside Time Off) ---------- */
+document.addEventListener('click', function (e) {   // an admin clicks a time-off bar on the calendar: open that request in Approvals
+  var bar = e.target.closest ? e.target.closest('.mcal-bar[data-req]') : null; if (!bar || !bar.closest('.to-scope') || !isAdmin()) return;
+  var r = st.requests.filter(function (x) { return x.id === bar.getAttribute('data-req'); })[0]; if (!r) return;
+  apprTab = 'req'; histPol = 'all'; histStat = 'all'; histEmp = 'all'; focusReq = r.id; go('to-approvals');
+});
 document.addEventListener('click', function (e) {
   var t = e.target.closest('button, a'); if (!t || !t.closest('.to-scope')) return;
   var d = t.dataset;
