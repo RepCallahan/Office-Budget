@@ -13,7 +13,7 @@
   if (root.OfficeProblems) return;
   var BASE = 'https://callahan-office.calvin-callahan.workers.dev', BASE2 = 'https://office.repcalvincallahan.com';   // the same server at two addresses
   var URL_ = BASE + '/net-log';
-  var VER = '20261214d', LS = 'officeProblemQ', MAX = 15, seen = {}, sent = 0, busy = false, crumbs = [], T0 = Date.now();
+  var VER = '20261219a', LS = 'officeProblemQ', MAX = 15, seen = {}, sent = 0, busy = false, crumbs = [], T0 = Date.now();
   var quiet = /passwords/i.test(String(root.location && root.location.pathname));
   function lsGet() { try { return JSON.parse(root.localStorage.getItem(LS) || '[]'); } catch (e) { return []; } }
   function lsSet(a) { try { root.localStorage.setItem(LS, JSON.stringify(a.slice(-5))); } catch (e) {} }
@@ -32,7 +32,7 @@
     try { s.frame = root.top !== root ? 'in frame' : 'top'; } catch (e) { s.frame = 'in frame'; }
     try { s.vis = d.visibilityState; } catch (e) {}
     try { s.ref = clip(String(d.referrer || '').replace(/^https?:\/\//, '').split('/')[0], 40); } catch (e) {}
-    try { s.view = clip(root.location.hash || d.title || '', 50); } catch (e) {}
+    try { var hh = String(root.location.hash || ''); s.view = clip(/^#[A-Za-z0-9_\/-]{0,40}$/.test(hh) ? hh : (d.title || ''), 50); } catch (e) {}   // v20261219a: never record a long or encoded address fragment (Trello puts a session code there)
     try { s.conn = [c.effectiveType, c.rtt != null ? c.rtt + 'ms' : '', c.downlink != null ? c.downlink + 'Mb' : '', c.saveData ? 'saveData' : ''].filter(Boolean).join(' '); } catch (e) {}
     try { s.up = Math.round((Date.now() - T0) / 1000) + 's'; } catch (e) {}
     try { s.tz = new Date().getTimezoneOffset(); } catch (e) {}
