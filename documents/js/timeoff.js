@@ -954,7 +954,7 @@ function rMine() {
     h += '<div class="card"><div class="tbl-wrap"><table class="tbl"><thead><tr><th>Policy</th><th>Dates</th><th>Duration</th><th>Reason</th><th>Status</th><th>Submitted</th><th></th></tr></thead><tbody>';
     mine.forEach(function (r) {
       var canC = (r.status === 'pending' || r.status === 'approved') && r.end >= todayStr();
-      h += '<tr><td><b>' + esc(pol(r.pol).name) + '</b></td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td><div class="wrap">' + esc(r.reason || '—') + (r.note ? '<div class="sub">Note: ' + esc(r.note) + '</div>' : '') + '</div></td><td>' + reqStatusBadge(r) + chgSub(r) + adjLines(r) + (r.auto ? '<div class="sub">Auto-approved</div>' : '') + (r.override ? '<div class="sub">Added by ' + esc(emp(r.by).name) + ' (admin override)</div>' : '') + '</td><td class="sub">' + fStamp(r.submitted) + '</td><td class="acts">' + (canC ? '<button type="button" class="ghost sm" data-cancel="' + r.id + '">Cancel</button>' : '') + (canChange(r) ? ' <button type="button" class="ghost sm" data-change="' + r.id + '">Change</button>' : '') + (canBack(r) ? ' <button type="button" class="ghost sm" data-back="' + r.id + '">I’m back</button>' : '') + (canMadeUp(r) ? ' <button type="button" class="ghost sm" data-madeup="' + r.id + '">Make time up</button>' : '') + (adjAll().filter(function (x) { return x.req === r.id && x.status === 'pending'; }).map(function (x) { return ' <button type="button" class="ghost sm" data-acancel="' + x.id + '" data-akind="' + adjKind(x) + '">Cancel ' + (x.bk ? 'I’m back' : x.ch ? 'change' : 'made up') + '</button>'; }).join('')) + '</td></tr>';
+      h += '<tr><td><b>' + esc(pol(r.pol).name) + '</b></td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td><div class="wrap">' + esc(r.reason || '—') + (r.note ? '<div class="sub">Note: ' + esc(r.note) + '</div>' : '') + attHtml(r) + '</div></td><td>' + reqStatusBadge(r) + chgSub(r) + adjLines(r) + (r.auto ? '<div class="sub">Auto-approved</div>' : '') + (r.override ? '<div class="sub">Added by ' + esc(emp(r.by).name) + ' (admin override)</div>' : '') + '</td><td class="sub">' + fStamp(r.submitted) + '</td><td class="acts">' + (canC ? '<button type="button" class="ghost sm" data-cancel="' + r.id + '">Cancel</button>' : '') + (canChange(r) ? ' <button type="button" class="ghost sm" data-change="' + r.id + '">Change</button>' : '') + (canBack(r) ? ' <button type="button" class="ghost sm" data-back="' + r.id + '">I’m back</button>' : '') + (canMadeUp(r) ? ' <button type="button" class="ghost sm" data-madeup="' + r.id + '">Make time up</button>' : '') + (adjAll().filter(function (x) { return x.req === r.id && x.status === 'pending'; }).map(function (x) { return ' <button type="button" class="ghost sm" data-acancel="' + x.id + '" data-akind="' + adjKind(x) + '">Cancel ' + (x.bk ? 'I’m back' : x.ch ? 'change' : 'made up') + '</button>'; }).join('')) + '</td></tr>';
     });
     if (!mine.length) h += '<tr><td colspan="7" class="sub">No requests yet.</td></tr>';
     h += '</tbody></table></div></div>';
@@ -966,6 +966,100 @@ function rMine() {
   if (mineTab === 'comp') bindCompForm();
 }
 var draftPol = null;
+/* ---------- v20261220: attach files to a time-off request (optional: up to 3 files, 10 MB each, photos or PDF) ----------
+   Files are uploaded to the office server (private storage) one by one when the request is sent; the request then
+   carries only {id, name, size, type} for each. Only the person who sent a file and an admin can open it. */
+var ATT = { max: 3, bytes: 10 * 1024 * 1024, files: [] };
+function attSize(n) { return n >= 1048576 ? (Math.round(n / 104857.6) / 10) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB'; }
+function attApi(op, extra) {
+  var cfg = SYNC.cfg;
+  if (!cfg || !window.Docs || !Docs.postOfficeRequest) return Promise.resolve({ ok: false, code: 'NO_STORAGE' });
+  var p = { a: 'hub.v5', op: op, key: cfg.s, actorId: st.me };
+  Object.keys(extra || {}).forEach(function (k) { p[k] = extra[k]; });
+  return Docs.postOfficeRequest(cfg.u, p);
+}
+function attRead(blob) {   // base64 of a Blob (no data: prefix)
+  return new Promise(function (ok, no) {
+    var fr = new FileReader(); fr.onerror = function () { no(new Error('read')); };
+    fr.onload = function () { ok(String(fr.result).replace(/^data:[^,]*,/, '')); }; fr.readAsDataURL(blob);
+  });
+}
+function attPrep(f) {   // photos are made smaller first (long side 2000 px, JPEG); PDFs go as they are
+  var isImg = /^image\//.test(f.type);
+  if (!isImg || f.type === 'image/heic' || f.type === 'image/heif') return attRead(f).then(function (b64) { return { name: f.name, type: f.type || 'application/octet-stream', b64: b64 }; });
+  return new Promise(function (ok) {
+    var url = URL.createObjectURL(f), im = new Image();
+    im.onload = function () {
+      try {
+        var k = Math.min(1, 2000 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k));
+        var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height);
+        var d = c.toDataURL('image/jpeg', 0.85); URL.revokeObjectURL(url);
+        ok({ name: String(f.name || 'photo').replace(/\.[A-Za-z0-9]+$/, '') + '.jpg', type: 'image/jpeg', b64: d.replace(/^data:[^,]*,/, '') });
+      } catch (e) { URL.revokeObjectURL(url); attRead(f).then(function (b) { ok({ name: f.name, type: f.type, b64: b }); }); }
+    };
+    im.onerror = function () { URL.revokeObjectURL(url); attRead(f).then(function (b) { ok({ name: f.name, type: f.type, b64: b }); }); };
+    im.src = url;
+  });
+}
+var ATT_ERR = { BAD_TYPE: 'That kind of file can’t be attached. Use a photo or a PDF.', TOO_BIG: 'That file is too big (10 MB at most).', TOO_MANY: 'Too many saved files for now. Ask an admin.', NO_STORAGE: 'Office storage isn’t reachable right now.', NETWORK: 'The office server couldn’t be reached. Try again.' };
+function attUploadAll() {   // resolves with [{id,name,size,type}], rejects with a plain sentence
+  var out = [], i = 0;
+  function next() {
+    if (i >= ATT.files.length) return Promise.resolve(out);
+    var f = ATT.files[i++];
+    return attPrep(f.blob).then(function (o) {
+      o.nonce = uid();
+      return attApi('to.attach', o).then(function (r) {
+        if (!r || !r.ok || !r.file) throw new Error('“' + f.name + '”: ' + (ATT_ERR[r && r.code] || 'it couldn’t be attached. Try again, or send without it.'));
+        out.push(r.file); return next();
+      });
+    });
+  }
+  return next().catch(function (e) { throw (e && e.message) || 'The file couldn’t be attached. Try again, or send without it.'; });
+}
+function attListHtml() {
+  if (!ATT.files.length) return '<span class="sub">No file attached.</span>';
+  return ATT.files.map(function (f, i) { return '<div class="att-item"><span class="att-name">' + esc(f.name) + '</span> <span class="sub">' + esc(attSize(f.size)) + '</span> <button type="button" class="ghost sm" data-att-rm="' + i + '">Remove</button></div>'; }).join('');
+}
+function attBind() {
+  var inp = $('r-file'), btn = $('r-file-btn'), box = $('r-file-list'); if (!inp || !btn || !box) return;
+  var draw = function () { box.innerHTML = attListHtml(); btn.hidden = ATT.files.length >= ATT.max; };
+  btn.addEventListener('click', function () { inp.click(); });
+  inp.addEventListener('change', function () {
+    var err = $('r-err'); err.textContent = '';
+    Array.prototype.forEach.call(inp.files || [], function (f) {
+      if (ATT.files.length >= ATT.max) { err.textContent = 'You can attach up to ' + ATT.max + ' files.'; return; }
+      if (!(/^image\//.test(f.type) || f.type === 'application/pdf')) { err.textContent = '“' + f.name + '” isn’t a photo or a PDF.'; return; }
+      if (f.size > ATT.bytes * (/^image\//.test(f.type) ? 4 : 1)) { err.textContent = '“' + f.name + '” is too big.'; return; }
+      ATT.files.push({ name: f.name, size: f.size, type: f.type, blob: f });
+    });
+    inp.value = ''; draw();
+  });
+  box.addEventListener('click', function (e) { var b = e.target.closest && e.target.closest('[data-att-rm]'); if (!b) return; ATT.files.splice(+b.getAttribute('data-att-rm'), 1); draw(); });
+  draw();
+}
+function attHtml(r) {   // the attached files of a request, with View buttons
+  var a = r && Array.isArray(r.files) ? r.files : [];
+  if (!a.length) return '';
+  return '<div class="att-row sub">Attached: ' + a.map(function (f) { return '<button type="button" class="ghost sm att-view" data-att-view="' + esc(f.id) + '" data-att-name="' + esc(f.name) + '" data-att-type="' + esc(f.type) + '">View ' + esc(f.name) + '</button>'; }).join(' ') + '</div>';
+}
+function attView(id, name, type, btn) {   // opens the file in a new tab (the office server checks who is asking)
+  var w = null; try { w = window.open('', '_blank'); } catch (e) { w = null; }
+  var old = btn ? btn.textContent : ''; if (btn) { btn.disabled = true; btn.textContent = 'Opening…'; }
+  attApi('to.file', { id: id }).then(function (r) {
+    if (btn) { btn.disabled = false; btn.textContent = old; }
+    if (!r || !r.ok || !r.b64) { if (w) w.close(); toast(r && r.code === 'FORBIDDEN' ? 'You can’t open this file.' : 'The file couldn’t be opened right now.'); return; }
+    var bin = atob(r.b64), u8 = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    var url = URL.createObjectURL(new Blob([u8], { type: r.type || type || 'application/octet-stream' }));
+    if (w) { w.location.href = url; } else { var a = document.createElement('a'); a.href = url; a.download = name || 'file'; document.body.appendChild(a); a.click(); a.remove(); }
+    setTimeout(function () { URL.revokeObjectURL(url); }, 120000);
+  });
+}
+document.addEventListener('click', function (e) {
+  var b = e.target && e.target.closest ? e.target.closest('[data-att-view]') : null; if (!b) return;
+  e.preventDefault(); attView(b.getAttribute('data-att-view'), b.getAttribute('data-att-name'), b.getAttribute('data-att-type'), b);
+});
 /* ---- time helpers (custom hours = a start and end time) ---- */
 function tmin(t) { var a = String(t || '0:0').split(':'); return (+a[0]) * 60 + (+a[1] || 0); }
 function fT(t) { var m = tmin(t), h = Math.floor(m / 60), mi = m % 60; return (h % 12 || 12) + ':' + p2(mi) + ' ' + (h < 12 ? 'AM' : 'PM'); }
@@ -980,6 +1074,7 @@ function durHrs(from, to) { return Math.max(0, (tmin(to) - tmin(from)) / 60); }
 
 var draftPol = null;
 function newReqForm() {
+  ATT.files = [];
   var B = nextBizDay(addDays(todayStr(), 1));
   var h = '<form class="card" id="reqform" autocomplete="off"><h2>New request</h2><div class="form-grid">' +
     '<div class="field full"><label for="r-pol">Policy</label><select id="r-pol">' + reqPolicies().map(function (p) { return '<option value="' + p.id + '"' + (p.id === draftPol ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
@@ -989,6 +1084,7 @@ function newReqForm() {
     '<div class="field" id="r-from-wrap" hidden><label for="r-from">Out of office from</label><input type="time" id="r-from" step="900" value="13:00"></div>' +
     '<div class="field" id="r-to-wrap" hidden><label for="r-to">Until</label><input type="time" id="r-to" step="900" value="15:00"></div>' +
     '<div class="field full"><label for="r-reason">Reason <span class="opt">(optional)</span></label><textarea class="sm" id="r-reason" maxlength="1000" placeholder="Short note for your approver"></textarea></div>' +
+    '<div class="field full"><label>Attach a file <span class="opt">(optional: photo or PDF, up to 3)</span></label><input type="file" id="r-file" accept="image/*,application/pdf" multiple hidden><button type="button" class="ghost sm" id="r-file-btn" style="align-self:flex-start">Attach a file</button><div id="r-file-list" style="margin-top:6px"></div></div>' +
     '<div class="full"><div class="summary" id="r-sum"></div></div></div>' +
     '<div id="r-err" class="error" role="alert" style="margin-top:10px"></div>' +
     '<div class="row-actions"><button type="submit" class="primary" id="r-submit">Submit request</button><button type="button" class="ghost" data-go-tab="balances">Cancel</button></div></form>';
@@ -1041,7 +1137,7 @@ function bindNewReq() {
   };
   ['r-pol', 'r-start', 'r-end', 'r-from', 'r-to'].forEach(function (i) { $(i).addEventListener('input', upd); $(i).addEventListener('change', upd); });
   Array.prototype.forEach.call(document.getElementsByName('r-mode'), function (r) { r.addEventListener('change', upd); });
-  upd();
+  upd(); attBind();
   $('reqform').addEventListener('submit', function (e) {
     e.preventDefault(); var d = readDraft(), p = pol(d.pol), err = $('r-err');
     if (!d.start || !d.end || d.end < d.start) { err.textContent = 'The last day must be on or after the first day.'; return; }
@@ -1062,10 +1158,16 @@ function bindNewReq() {
     if (hasBal(st.me, p) && !p.neg && balance(st.me, p.id, d.start).remaining - nDays < 0 && !isAdmin()) { err.textContent = 'Not enough ' + p.name + ' left for this request. An admin can set their hours in Approvals › Staff balances.'; return; }
     if (clash) { err.textContent = 'This overlaps your ' + pol(clash.pol).name + ' request for ' + fRange(clash.start, clash.end) + (clash.mode === 'custom' ? ' (' + tlabel(clash) + ')' : '') + '.'; return; }
     var auto27 = !p.approvals || (!!p.adminOnly && isAdmin());   // v27: an admin's own request on an admin-only policy is approved right away
+    var go = function (fm) {
     var r = { id: uid(), emp: d.emp, pol: d.pol, start: d.start, end: d.end, mode: d.mode, from: d.from, to: d.to, hrs: d.hrs, reason: d.reason, status: auto27 ? 'approved' : 'pending', submitted: new Date().toISOString(), by: null, at: auto27 ? new Date().toISOString() : null, note: '', auto: auto27 };   // v27
+    if (fm && fm.length) r.files = fm;
     st.requests.push(r); var n1 = notify('submitted', r); if (auto27) notify('approved', r);
     save(); mineTab = 'requests'; draftPol = null; render(); refreshNav();
     toast((auto27 ? 'Approved automatically.' : 'Request sent for approval.') + (n1 ? ' Email notification on its way.' : ''));
+    };
+    if (!ATT.files.length) { go([]); return; }
+    var sbtn = $('r-submit'); sbtn.disabled = true; sbtn.textContent = 'Uploading…'; err.textContent = '';
+    attUploadAll().then(function (fm) { go(fm); }, function (m) { sbtn.disabled = false; sbtn.textContent = 'Submit request'; err.textContent = m; });
   });
 }
 
@@ -1552,7 +1654,7 @@ function rApprovals() {
   pend.forEach(function (r) {
     var p0 = pol(r.pol), limited = hasBal(r.emp, p0), b = limited ? balance(r.emp, r.pol, r.start) : null, over = limited ? (b.remaining - mhOf(r)) : 0;
     h += '<div class="pend-card" data-rid="' + r.id + '"><div class="pend-main"><h3>' + whoHtml(emp(r.emp)) + ' <span class="badge">' + esc(p0.name) + '</span></h3><div><b>' + fRange(r.start, r.end) + '</b>' + (r.mode === 'custom' ? ' · ' + tlabel(r) + (r.start !== r.end ? ' each day' : '') : '') + ' · ' + durText(r) + '</div>' +
-      (r.reason ? '<div>“' + esc(r.reason) + '”</div>' : '') + '<div class="ann-meta">Submitted ' + fStamp(r.submitted) + (r.edAt ? ' · ' + (lastBackEdit(r) && lastBackEdit(r).back ? 'back early, approved by ' : 'changed by ') + esc(emp(r.edBy).name) : '') + (limited ? ' · remaining now ' + hrs(b.remaining) + ', after approval ' + hrs(over) : '') + '</div>' +
+      (r.reason ? '<div>“' + esc(r.reason) + '”</div>' : '') + attHtml(r) + '<div class="ann-meta">Submitted ' + fStamp(r.submitted) + (r.edAt ? ' · ' + (lastBackEdit(r) && lastBackEdit(r).back ? 'back early, approved by ' : 'changed by ') + esc(emp(r.edBy).name) : '') + (limited ? ' · remaining now ' + hrs(b.remaining) + ', after approval ' + hrs(over) : '') + '</div>' +
       (limited && over < 0 ? '<div class="need">Over the balance by ' + hrs(-over) + ' if approved.</div>' : '') + covWarnHtml(r) + covOverlapHtml(r) +
       '<div class="pend-acts">' + iconBtn('req-edit', r.id, 'Edit request', ICO_EDIT) + iconBtn('req-del', r.id, 'Delete request', ICO_DEL, true) + '</div></div>' +
       (canDecide(r) ? '<div class="e-btns"><button type="button" class="primary" data-decide="approve" data-id="' + r.id + '">Approve</button><button type="button" class="danger" data-decide="reject" data-id="' + r.id + '">Reject</button></div>' : '<div class="e-btns"><span class="sub">Another admin needs to approve your own request.</span></div>') + '</div>';
@@ -1569,7 +1671,7 @@ function rApprovals() {
     var decided = r.override ? 'Added by ' + esc(emp(r.by).name) + ' (override)<br>' + fStamp(r.at) : r.auto && r.status !== 'cancelled' ? 'Auto-approved' : (r.by ? esc(emp(r.by).name) + '<br>' : '') + (r.at && !r.del ? fStamp(r.at) : '');
     if (r.del) decided = 'Deleted by ' + esc(emp(r.del.by).name) + '<br>' + fStamp(r.del.at);
     else if (r.edAt) decided += '<br>' + (lastBackEdit(r) && lastBackEdit(r).back ? 'Back early, approved by ' : 'Changed by ') + esc(emp(r.edBy).name) + ', ' + fStamp(r.edAt);
-    h += '<tr data-rid="' + r.id + '"><td>' + whoHtml(emp(r.emp), 'who-sm') + '</td><td>' + esc(pol(r.pol).name) + '</td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td>' + tipCell(r.reason) + '</td><td>' + reqStatusBadge(r) + adjLines(r) + (r.override ? ' <span class="badge ovr">Admin override</span>' : '') + '</td><td class="sub">' + decided + '</td><td>' + tipCell(r.note) + '</td><td class="acts">' +
+    h += '<tr data-rid="' + r.id + '"><td>' + whoHtml(emp(r.emp), 'who-sm') + '</td><td>' + esc(pol(r.pol).name) + '</td><td>' + dateText(r) + '</td><td>' + durText(r) + '</td><td>' + tipCell(r.reason) + attHtml(r) + '</td><td>' + reqStatusBadge(r) + adjLines(r) + (r.override ? ' <span class="badge ovr">Admin override</span>' : '') + '</td><td class="sub">' + decided + '</td><td>' + tipCell(r.note) + '</td><td class="acts">' +
       (r.status === 'approved' ? iconBtn('req-edit', r.id, 'Edit request', ICO_EDIT) + iconBtn('req-del', r.id, 'Delete request', ICO_DEL, true) : '') + '</td></tr>';
   });
   if (!hist.length) h += '<tr><td colspan="9" class="sub">No requests match these filters.</td></tr>';

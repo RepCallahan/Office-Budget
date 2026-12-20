@@ -530,3 +530,9 @@ table.v5-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .prio-medium { color: #8a5300; background: #fff3e0; border-color: #f2d3a0; }
 .prio-low { color: #1e6b3a; background: #e8f5ec; border-color: #bfe0ca; }
 .prio-none { color: #6b7280; background: #f3f4f6; border-color: #d9dce1; }
+
+/* v20261220: files attached to a time-off request */
+.att-row { margin: 6px 0 2px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.att-view { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-item { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.att-item .att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; font-weight: 600; }
