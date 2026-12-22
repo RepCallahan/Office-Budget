@@ -240,14 +240,18 @@ function fillViewerSign(d) {
 function openViewer(d) {
   if (!d) return;
   var preview = Docs.previewUrl(d.url);
-  if (!preview) {
+  var pdf = preview ? null : Docs.dropboxPdfUrl(d.url);
+  if (!preview && !pdf) {
     window.open(d.url, '_blank', 'noopener,noreferrer');
     return;
   }
   viewId = d.id;
   text($('viewer-title'), d.title);
   $('viewer-frame').title = d.title;
-  $('viewer-frame').src = preview;
+  $('viewer-frame').hidden = !!pdf;
+  $('viewer-frame').src = preview || 'about:blank';
+  PdfView.close();
+  if (pdf) PdfView.open($('viewer-pdf'), pdf, d.url);
   var ext = $('viewer-external');
   ext.href = d.url;
   fillViewerSign(d);
@@ -261,6 +265,7 @@ function closeViewer() {
   viewId = null;
   var frame = $('viewer-frame');
   if (frame) frame.src = 'about:blank';
+  PdfView.close();
   if ($('doc-viewer')) $('doc-viewer').hidden = true;
   if ($('main')) $('main').classList.remove('is-viewing');
 }
@@ -353,7 +358,7 @@ function entry(d) {
   var open = el('a', 'primary big', 'Open');
   open.href = d.url; open.target = '_blank'; open.rel = 'noopener noreferrer';
   open.addEventListener('click', function (e) {
-    if (Docs.previewUrl(d.url)) { e.preventDefault(); openViewer(d); }
+    if (Docs.previewUrl(d.url) || Docs.dropboxPdfUrl(d.url)) { e.preventDefault(); openViewer(d); }
   });
   btns.appendChild(open);
   side.appendChild(btns);
@@ -428,8 +433,8 @@ function renderSettings() {
   if (window.OfficeCloud && OfficeCloud.showInfo) OfficeCloud.showInfo('Version 42 (' + Docs.ASSET_VERSION + ')');   // v42: App information box
   if ($('about-text')) {
     text($('about-text'), google
-      ? 'Documents open from their shared Drive links. Titles, links, signatures, and announcements are kept in office storage, and only people with access to this board can open them. Staff see only their own signature and acknowledgements. That is hidden from view, not encrypted.'
-      : 'Documents open from their shared Drive links. This app only keeps the titles, links, signatures, and announcements, and stores them on this Trello board. Staff see only their own signature and acknowledgements. That is hidden from view, not encrypted: someone technical with board access could read the raw Trello data.');
+      ? 'Documents open from their shared links. Titles, links, signatures, and announcements are kept in office storage, and only people with access to this board can open them. Staff see only their own signature and acknowledgements. That is hidden from view, not encrypted.'
+      : 'Documents open from their shared links. This app only keeps the titles, links, signatures, and announcements, and stores them on this Trello board. Staff see only their own signature and acknowledgements. That is hidden from view, not encrypted: someone technical with board access could read the raw Trello data.');
   }
 
   var actions = $('admin-actions');

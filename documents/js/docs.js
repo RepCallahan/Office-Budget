@@ -292,6 +292,18 @@
     return null;
   }
 
+  /**
+   * For a share link to one PDF in Dropbox, the address its contents can be read from
+   * (Dropbox does not allow its own page inside another page). Null for anything else,
+   * folder links and other file types included: those open in a new tab.
+   */
+  function dropboxPdfUrl(raw) {
+    var m = String(raw || '').trim().match(/^https:\/\/(?:www\.)?dropbox\.com(\/(?:scl\/fi|s)\/[^?#]+\.pdf)(?:\?([^#]*))?(?:#.*)?$/i);
+    if (!m) return null;
+    var keep = (m[2] || '').split('&').filter(function (p) { return p && !/^(dl|raw)=/i.test(p); });
+    return 'https://dl.dropboxusercontent.com' + m[1] + '?' + keep.concat('dl=1').join('&');
+  }
+
   /* ---------- admin ---------- */
   function nameMatchesAdmin(me) {
     return !!me && (ADMIN_NAME_RE.test(me.name || '') || ADMIN_NAME_RE.test(me.username || ''));
@@ -1249,7 +1261,7 @@
     removeAnnouncement: removeAnnouncement, requestedSection: requestedSection,
     trimAnnouncementHistory: trimAnnouncementHistory,
     MAX_FULL_ANNOUNCEMENTS: MAX_FULL_ANNOUNCEMENTS, TRIMMED_MESSAGE: TRIMMED_MESSAGE, nowStamp: nowStamp,
-    cleanRecords: cleanRecords, normalizeUrl: normalizeUrl, previewUrl: previewUrl,
+    cleanRecords: cleanRecords, normalizeUrl: normalizeUrl, previewUrl: previewUrl, dropboxPdfUrl: dropboxPdfUrl,
     nameMatchesAdmin: nameMatchesAdmin, isAdmin: isAdmin,
     plan: plan, capacity: capacity, load: load, save: save, mutate: mutate,
     loadTrello: loadTrello, saveTrello: saveTrello,

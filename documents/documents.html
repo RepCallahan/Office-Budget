@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Office Hub</title>
-    <link rel="stylesheet" href="./css/app.css?v=20261220a">
+    <link rel="stylesheet" href="./css/app.css?v=20261222a">
     <link rel="stylesheet" href="./css/timeoff.css?v=20261212c">
     <style>
       /* Loading screen: inline so it paints before any script or stylesheet loads. */
@@ -247,7 +247,7 @@
           </div>
           <div class="card" id="about-card" data-admin-only>
             <h2>About</h2>
-            <p class="muted" id="about-text">Documents open from their shared Drive links. This app keeps the titles, links, signatures, and announcements. Staff see only their own signature and acknowledgements. That is hidden from view, not encrypted.</p>
+            <p class="muted" id="about-text">Documents open from their shared links. This app keeps the titles, links, signatures, and announcements. Staff see only their own signature and acknowledgements. That is hidden from view, not encrypted.</p>
             <p class="muted">Version <span id="ver"></span></p>
           </div>
           <div class="card demo-removal-card" id="demo-removal-card" hidden>
@@ -275,6 +275,7 @@
           </div>
           <div class="viewer-frame-wrap">
             <iframe id="viewer-frame" title="Document" allow="fullscreen"></iframe>
+            <div id="viewer-pdf" class="viewer-pdf" tabindex="0" hidden></div>
           </div>
         </section>
       </main>
@@ -284,7 +285,7 @@
       <form class="dialog" id="doc-form" autocomplete="off">
         <h2 id="form-title">Add document</h2>
         <div class="field"><label for="f-title">Title</label><input id="f-title" type="text" maxlength="80" required placeholder="e.g. Office Policy Handbook"></div>
-        <div class="field"><label for="f-url">Drive link</label><input id="f-url" type="text" maxlength="300" required placeholder="Paste the share link" inputmode="url"><p class="muted small-note">Drive files open inside Office Hub. Share them so Anyone with the link can view.</p></div>
+        <div class="field"><label for="f-url">Google Drive or Dropbox link</label><input id="f-url" type="text" maxlength="300" required placeholder="Paste the share link" inputmode="url"><p class="muted small-note">Google Drive files and Dropbox PDFs open inside Office Hub. Share them so Anyone with the link can view.</p></div>
         <div class="field"><label for="f-desc">Description <span class="opt">(optional)</span></label><input id="f-desc" type="text" maxlength="140" placeholder="One short line"></div>
         <div class="field"><label for="f-cat">Category <span class="opt">(optional)</span></label><select id="f-cat"></select></div>
         <label class="check"><input type="checkbox" id="f-sign"> <span>Staff must sign</span></label>
@@ -448,8 +449,9 @@
 
     <script src="./js/problem-report.js?v=20261219a"></script>
     <script src="./js/cloud.js?v=20261214f"></script>
-    <script src="./js/docs.js?v=20261215a"></script>
+    <script src="./js/docs.js?v=20261222a"></script>
     <script src="./js/timeoff.js?v=20261220a"></script>
-    <script src="./js/app.js?v=20261213c"></script>
+    <script src="./js/pdf-view.js?v=20261222a"></script>
+    <script src="./js/app.js?v=20261222a"></script>
   </body>
 </html>

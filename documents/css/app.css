@@ -536,3 +536,13 @@ table.v5-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .att-view { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .att-item { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
 .att-item .att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; font-weight: 600; }
+
+/* v20261222: Dropbox PDFs inside the viewer */
+.viewer-frame-wrap iframe[hidden], .viewer-pdf[hidden] { display: none; }
+.viewer-pdf { height: 100%; overflow: auto; padding: 12px; background: #e8eaed; text-align: center; }
+.pdf-page { display: block; margin: 0 auto 12px; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .2); }
+.pdf-zoom { position: sticky; top: 0; left: 0; z-index: 1; display: flex; gap: 6px; justify-content: flex-end; height: 0; }
+.pdf-zoom button { width: 36px; height: 36px; padding: 0; font-size: 18px; background: #fff; }
+.pdf-note { padding: 48px 16px; color: var(--muted); }
+.pdf-note strong { color: var(--text, #1b365d); }
+.pdf-note p { margin: 8px 0 16px; }
