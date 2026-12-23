@@ -976,7 +976,11 @@ function attApi(op, extra) {
   if (!cfg || !window.Docs || !Docs.postOfficeRequest) return Promise.resolve({ ok: false, code: 'NO_STORAGE' });
   var p = { a: 'hub.v5', op: op, key: cfg.s, actorId: st.me };
   Object.keys(extra || {}).forEach(function (k) { p[k] = extra[k]; });
-  return Docs.postOfficeRequest(cfg.u, p);
+  // v20261223: "OFFICEPHONE1:" marks this as a hub.v5 request. Without it the office server takes the request for a Budget email.
+  return Docs.postOfficeRequest(cfg.u, p, { fetch: function (u, init) {
+    init.body = 'OFFICEPHONE1:' + init.body;
+    return window.OfficeCloud && OfficeCloud.fetchFor ? OfficeCloud.fetchFor(u, p, init) : fetch(u, init);
+  } });
 }
 function attRead(blob) {   // base64 of a Blob (no data: prefix)
   return new Promise(function (ok, no) {
