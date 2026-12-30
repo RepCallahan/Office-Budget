@@ -12,13 +12,16 @@
   function text(el, v) { if (el) el.textContent = v == null ? '' : String(v); }
   function sizeTo() {
     if (t && typeof t.sizeTo === 'function') {
-      Promise.resolve(t.sizeTo('#wrap')).catch(function (resErr) {
-        try { t.sizeTo('body'); } catch (e) {}
-      });
+      // Trello can refuse to resize (the window already has a set height) or to close twice. Neither matters to the reader.
+      try {
+        Promise.resolve(t.sizeTo('#wrap')).catch(function () { return t.sizeTo('body'); }).catch(function () {});
+      } catch (e) {}
     }
   }
   function closeModal() {
-    if (t && typeof t.closeModal === 'function') t.closeModal();
+    if (t && typeof t.closeModal === 'function') {
+      try { Promise.resolve(t.closeModal()).catch(function () {}); } catch (e) {}
+    }
   }
   function showError(msg) { text($('bp-error'), msg || ''); sizeTo(); }
 
